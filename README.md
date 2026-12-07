@@ -165,9 +165,9 @@ assets/                        # Simge ve görseller
 
 ## Geliştirici
 
-**[Adın Soyadın]**
+**[İlayda TOPÇU]**
 <!-- Üniversite/bölüm ve iletişim istersen ekle. Kişisel bilgileri (telefon, kimlik vb.) ekleme. -->
 
 ---
 
-*Patİzi, bir ders projesi prototipidir ve tıbbi tavsiye vermez.*
+*Patİzi, bu proje tıbbi tavsiye vermez.*
