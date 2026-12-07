@@ -57,12 +57,17 @@ Mevcut evcil hayvan uygulamalarının çoğu yalnızca **sahipli** hayvanlara od
 
 | Ana Sayfa | Sağlık | İstatistik |
 |:---:|:---:|:---:|
-| ![Ana Sayfa](<img width="921" height="1815" alt="Anasayfa" src="https://github.com/user-attachments/assets/8d4ece69-9b15-482d-8d96-f5b21d90a11e" />) | ![Sağlık](docs/screenshots/saglik.png) | ![İstatistik](docs/screenshots/istatistik.png) |
+| ![Ana Sayfa](<img width="921" height="1815" alt="Anasayfa" src="https://github.com/user-attachments/assets/1e90512b-665e-4115-974f-178fc2e44284" />
+) | ![Sağlık](<img width="921" height="1824" alt="Sağlık" src="https://github.com/user-attachments/assets/94b93467-7597-4977-a638-d7ac36e8c297" />
+) | ![İstatistik](<img width="921" height="1807" alt="WhatsApp Image 2026-12-07 at 15 31 21 (2)" src="https://github.com/user-attachments/assets/00a8073f-11da-44d1-b407-929720365fa3" />
+) |
 
 
-| Sokak Dostları | Hatırlatıcılar | Hayvan detayı |
+| Sokak Dostları | Profil |
 |:---:|:---:|:---:|
-| ![Sokak Dostları](docs/screenshots/sokak-dostlari.png) | ![Hatırlatıcılar](docs/screenshots/hatirlaticilar.png) | ![Detay](docs/screenshots/detay.png) |
+| ![Sokak Dostları](<img width="921" height="1798" alt="SokakDostları" src="https://github.com/user-attachments/assets/7d119f45-e205-4e74-9832-d2b51689eebc" />
+) | ![Profil](<img width="921" height="1815" alt="Profil" src="https://github.com/user-attachments/assets/16c5d938-85cc-4989-acc1-c7ded1f54823" />
+) |
 
 ## İstatistik katmanı
 
@@ -166,7 +171,7 @@ assets/                        # Simge ve görseller
 
 ## Geliştirici
 
-**[İlayda TOPÇU]**
+**İlayda TOPÇU**
 <!-- Üniversite/bölüm ve iletişim istersen ekle. Kişisel bilgileri (telefon, kimlik vb.) ekleme. -->
 
 ---
