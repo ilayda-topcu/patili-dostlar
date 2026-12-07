@@ -4,7 +4,7 @@
 
 Patİzi (eski adıyla *Patili Dostlar*), hayvan sahiplerinin ve sokak hayvanlarına bakım verenlerin; aşı, mama, kilo ve veteriner kayıtlarını tek yerden tutmasını, bunlardan **gerçek verilerle hesaplanan istatistikler** görmesini ve izin verirse mama/su hatırlatmaları almasını sağlayan bir Flutter mobil uygulamasıdır.
 
-> Bu proje bir **<!-- Ders adı, ör. Girişimcilik -->** dersi kapsamında geliştirilmiş bir prototiptir. Uygulama tıbbi tavsiye vermez; endişe duyduğunuz durumlarda veterinerinize danışın.
+> Bu uygulama tıbbi tavsiye vermez; endişe duyduğunuz durumlarda veterinerinize danışın.
 
 <!-- Buraya uygulamanın ana ekranından bir ekran görüntüsü veya kısa bir GIF ekle:
 ![Patİzi](docs/screenshots/ana-sayfa.png)
@@ -53,21 +53,28 @@ Mevcut evcil hayvan uygulamalarının çoğu yalnızca **sahipli** hayvanlara od
 
 ## Ekran görüntüleri
 
-<!-- Ekran görüntülerini docs/screenshots/ klasörüne koyup yolları aşağıda güncelle. -->
-
-| Ana Sayfa | Sağlık | İstatistik |
-|:---:|:---:|:---:|
-| ![Ana Sayfa](<img width="921" height="1815" alt="Anasayfa" src="https://github.com/user-attachments/assets/1e90512b-665e-4115-974f-178fc2e44284" />
-) | ![Sağlık](<img width="921" height="1824" alt="Sağlık" src="https://github.com/user-attachments/assets/94b93467-7597-4977-a638-d7ac36e8c297" />
-) | ![İstatistik](<img width="921" height="1807" alt="WhatsApp Image 2026-12-07 at 15 31 21 (2)" src="https://github.com/user-attachments/assets/00a8073f-11da-44d1-b407-929720365fa3" />
-) |
-
-
-| Sokak Dostları | Profil |
-|:---:|:---:|:---:|
-| ![Sokak Dostları](<img width="921" height="1798" alt="SokakDostları" src="https://github.com/user-attachments/assets/7d119f45-e205-4e74-9832-d2b51689eebc" />
-) | ![Profil](<img width="921" height="1815" alt="Profil" src="https://github.com/user-attachments/assets/16c5d938-85cc-4989-acc1-c7ded1f54823" />
-) |
+<table>
+  <tr>
+    <td align="center"><b>Ana Sayfa</b><br><br>
+      <img src="https://github.com/user-attachments/assets/1e90512b-665e-4115-974f-178fc2e44284" width="220" alt="Ana Sayfa" />
+    </td>
+    <td align="center"><b>Sağlık</b><br><br>
+      <img src="https://github.com/user-attachments/assets/94b93467-7597-4977-a638-d7ac36e8c297" width="220" alt="Sağlık" />
+    </td>
+    <td align="center"><b>İstatistik</b><br><br>
+      <img src="https://github.com/user-attachments/assets/00a8073f-11da-44d1-b407-929720365fa3" width="220" alt="İstatistik" />
+    </td>
+  </tr>
+  <tr>
+    <td align="center"><b>Sokak Dostları</b><br><br>
+      <img src="https://github.com/user-attachments/assets/7d119f45-e205-4e74-9832-d2b51689eebc" width="220" alt="Sokak Dostları" />
+    </td>
+    <td align="center"><b>Profil</b><br><br>
+      <img src="https://github.com/user-attachments/assets/16c5d938-85cc-4989-acc1-c7ded1f54823" width="220" alt="Profil" />
+    </td>
+    <td></td>
+  </tr>
+</table>
 
 ## İstatistik katmanı
 
