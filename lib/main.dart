@@ -5,12 +5,26 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:patili_dostlar/home_dashboard_widgets.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:patili_dostlar/reminder_system.dart';
+import 'package:patili_dostlar/street_friends_screen.dart';
+import 'package:patili_dostlar/models/health/health_measurement.dart';
+import 'package:patili_dostlar/models/health/medicine_record.dart';
+import 'package:patili_dostlar/models/health/disease_record.dart';
+import 'package:patili_dostlar/models/health/examination_record.dart';
+import 'package:patili_dostlar/models/health/vaccine_record.dart';
+import 'package:patili_dostlar/screens/profile/profile_screens.dart';
+import 'package:patili_dostlar/screens/onboarding/aypati_launch_screens.dart';
+import 'package:patili_dostlar/services/app_settings_storage.dart';
+import 'package:patili_dostlar/services/health_storage_service.dart';
+import 'package:patili_dostlar/screens/health/health_module_screens.dart';
+import 'package:patili_dostlar/screens/health/health_documents_screen.dart';
 
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+const String _userNamePreferenceKey = 'patili_kullanici_adi';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -79,10 +93,10 @@ class FurColorTheme {
   /// Eski kayıtlar veya kürk rengi boş olan kayıtlar için varsayılan yeşil-turkuaz tema.
   static const FurColorTheme defaultTheme = FurColorTheme(
     name: 'Varsayılan',
-    primary: Color(0xFF2A9D8F),
-    dark: Color(0xFF1A665D),
-    light: Color(0xFFE0F2EF),
-    swatch: Color(0xFF2A9D8F),
+    primary: Color(0xFFC96940),
+    dark: Color(0xFF5A3428),
+    light: Color(0xFFFDF6F2),
+    swatch: Color(0xFFC96940),
   );
 
   /// Hayvan eklerken seçilebilen 7 kürk rengi seçeneği.
@@ -444,9 +458,7 @@ class PetStorage {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_petsKey);
     if (raw == null || raw.trim().isEmpty) {
-      final defaults = defaultPets();
-      await savePets(defaults);
-      return defaults;
+      return [];
     }
 
     try {
@@ -456,9 +468,7 @@ class PetStorage {
             .whereType<Map>()
             .map((item) => Pet.fromJson(Map<String, dynamic>.from(item)))
             .toList();
-        if (loaded.isNotEmpty) {
-          return loaded;
-        }
+        return loaded;
       }
     } catch (_) {
       // Bozuk JSON varsa uygulamayı çökertmeden varsayılan kayda dön.
@@ -684,6 +694,44 @@ class YemekKaydi {
   }
 }
 
+/// Hayvanın su tazeleme/tüketim kaydını tutar.
+class SuKaydi {
+  final String id;
+  final DateTime tarih;
+  final double? miktarMl;
+  final String not;
+
+  const SuKaydi({
+    required this.id,
+    required this.tarih,
+    this.miktarMl,
+    this.not = '',
+  });
+
+  factory SuKaydi.fromJson(Map<String, dynamic> json) {
+    final rawAmount = json['miktarMl'];
+    final amount = rawAmount == null
+        ? null
+        : rawAmount is num
+        ? rawAmount.toDouble()
+        : double.tryParse(rawAmount.toString());
+    return SuKaydi(
+      id: (json['id'] ?? '').toString(),
+      tarih:
+          DateTime.tryParse((json['tarih'] ?? '').toString()) ?? DateTime.now(),
+      miktarMl: amount,
+      not: (json['not'] ?? '').toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'tarih': tarih.toIso8601String(),
+    'miktarMl': miktarMl,
+    'not': not,
+  };
+}
+
 /// Hayvanın kilo ölçüm kaydını (kg cinsinden) tutar.
 class KiloKaydi {
   final String id;
@@ -757,22 +805,30 @@ class KontrolKaydi {
 class PetCareData {
   final List<AsiKaydi> asilar;
   final List<YemekKaydi> yemekler;
+  final List<SuKaydi> sular;
   final List<KiloKaydi> kilolar;
   final List<KontrolKaydi> kontroller;
 
   const PetCareData({
     required this.asilar,
     required this.yemekler,
+    this.sular = const [],
     required this.kilolar,
     this.kontroller = const [],
   });
 
-  factory PetCareData.empty() =>
-      const PetCareData(asilar: [], yemekler: [], kilolar: [], kontroller: []);
+  factory PetCareData.empty() => const PetCareData(
+    asilar: [],
+    yemekler: [],
+    sular: [],
+    kilolar: [],
+    kontroller: [],
+  );
 
   factory PetCareData.fromJson(Map<String, dynamic> json) {
     final rawAsilar = json['asilar'];
     final rawYemekler = json['yemekler'];
+    final rawSular = json['sular'];
     final rawKilolar = json['kilolar'];
     final rawKontroller = json['kontroller'];
 
@@ -787,6 +843,12 @@ class PetCareData {
           ? rawYemekler
                 .whereType<Map>()
                 .map((e) => YemekKaydi.fromJson(Map<String, dynamic>.from(e)))
+                .toList()
+          : [],
+      sular: rawSular is List
+          ? rawSular
+                .whereType<Map>()
+                .map((e) => SuKaydi.fromJson(Map<String, dynamic>.from(e)))
                 .toList()
           : [],
       kilolar: rawKilolar is List
@@ -808,6 +870,7 @@ class PetCareData {
     return {
       'asilar': asilar.map((e) => e.toJson()).toList(),
       'yemekler': yemekler.map((e) => e.toJson()).toList(),
+      'sular': sular.map((e) => e.toJson()).toList(),
       'kilolar': kilolar.map((e) => e.toJson()).toList(),
       'kontroller': kontroller.map((e) => e.toJson()).toList(),
     };
@@ -816,12 +879,14 @@ class PetCareData {
   PetCareData copyWith({
     List<AsiKaydi>? asilar,
     List<YemekKaydi>? yemekler,
+    List<SuKaydi>? sular,
     List<KiloKaydi>? kilolar,
     List<KontrolKaydi>? kontroller,
   }) {
     return PetCareData(
       asilar: asilar ?? this.asilar,
       yemekler: yemekler ?? this.yemekler,
+      sular: sular ?? this.sular,
       kilolar: kilolar ?? this.kilolar,
       kontroller: kontroller ?? this.kontroller,
     );
@@ -1227,7 +1292,10 @@ class Istatistik {
   /// Kilo kayıtları üzerinde tüm tanımlayıcı istatistikleri, regresyon trendini,
   /// 3 ölçümlü hareketli ortalamayı, z-skoru aykırı değerlerini ve %95 güven aralığını hesaplar.
   static KiloAnalizSonucu kiloAnalizi(List<KiloKaydi> kayitlar) {
-    if (kayitlar.isEmpty) {
+    final gecerliKayitlar = kayitlar
+        .where((kayit) => kayit.kiloKg.isFinite && kayit.kiloKg > 0)
+        .toList();
+    if (gecerliKayitlar.isEmpty) {
       return const KiloAnalizSonucu(
         siraliKayitlar: [],
         hareketliOrtalama: [],
@@ -1237,7 +1305,7 @@ class Istatistik {
     }
 
     // Ölçümleri kronolojik sıraya diz (eskiden yeniye).
-    final sirali = List<KiloKaydi>.from(kayitlar)
+    final sirali = List<KiloKaydi>.from(gecerliKayitlar)
       ..sort((a, b) => a.tarih.compareTo(b.tarih));
 
     final kilolar = sirali.map((k) => k.kiloKg).toList();
@@ -1572,12 +1640,109 @@ class _PatiliDostlarAppState extends State<PatiliDostlarApp> {
   int selectedIndex = 0;
   int activePetIndex = 0;
   List<Pet> pets = PetStorage.defaultPets();
+  bool _isDarkMode = false;
+  bool _petsLoaded = false;
+  bool _settingsLoaded = false;
+  bool _userNameLoaded = false;
+  String _userName = '';
+  final TextEditingController _userNameController = TextEditingController();
+  final GlobalKey<FormFieldState<String>> _userNameFieldKey =
+      GlobalKey<FormFieldState<String>>();
 
   @override
   void initState() {
     super.initState();
     _loadSavedPets();
+    _loadAppSettings();
+    _loadUserName();
     _initializeNotifications();
+  }
+
+  @override
+  void dispose() {
+    _userNameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadUserName() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final name = preferences.getString(_userNamePreferenceKey)?.trim() ?? '';
+      if (!mounted) return;
+      _userNameController.value = TextEditingValue(
+        text: name,
+        selection: TextSelection.collapsed(offset: name.length),
+      );
+      setState(() => _userName = name);
+    } on Exception catch (error) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          library: 'Patİzi profile',
+          context: ErrorDescription('while loading the saved user name'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _userNameLoaded = true);
+    }
+  }
+
+  void _updateUserName(String value) {
+    final name = value.trim();
+    if (_userName != name) setState(() => _userName = name);
+    unawaited(_saveUserName(name));
+  }
+
+  Future<void> _saveUserName(String name) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final saved = await preferences.setString(_userNamePreferenceKey, name);
+      if (!saved) {
+        _reportUserNameSaveError(StateError('Ad tercihi kaydedilemedi.'));
+      }
+    } on Exception catch (error) {
+      _reportUserNameSaveError(error);
+    }
+  }
+
+  void _reportUserNameSaveError(Object error) {
+    FlutterError.reportError(
+      FlutterErrorDetails(
+        exception: error,
+        library: 'Patİzi profile',
+        context: ErrorDescription('while saving the user name'),
+      ),
+    );
+    final context = widget.navigatorKey.currentContext;
+    if (context == null) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(
+        content: Text('Adın kaydedilemedi. Tekrar deneyebilirsin.'),
+      ),
+    );
+  }
+
+  Future<void> _loadAppSettings() async {
+    try {
+      final settings = await AppSettingsStorage.load();
+      if (!mounted) return;
+      setState(() => _isDarkMode = settings.darkMode);
+    } on Exception catch (error) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          library: 'Patİzi settings',
+          context: ErrorDescription('while loading persisted app settings'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _settingsLoaded = true);
+    }
+  }
+
+  Future<void> _setDarkMode(bool enabled) async {
+    if (!mounted) return;
+    setState(() => _isDarkMode = enabled);
   }
 
   Future<void> _initializeNotifications() async {
@@ -1600,6 +1765,7 @@ class _PatiliDostlarAppState extends State<PatiliDostlarApp> {
       activePetIndex = savedIndex >= 0 && savedIndex < loadedPets.length
           ? savedIndex
           : 0;
+      _petsLoaded = true;
     });
   }
 
@@ -1704,43 +1870,67 @@ class _PatiliDostlarAppState extends State<PatiliDostlarApp> {
     await PetPhotoStorage.removeManaged(removedPet.galleryImagePath);
   }
 
+  Widget _buildMainScreen() => MainScreen(
+    pets: pets,
+    reminderPets: _reminderPets,
+    activePetIndex: activePetIndex,
+    selectedPet: selectedPet,
+    furTheme: activeTheme,
+    primaryColor: primaryColor,
+    secondaryColor: secondaryColor,
+    selectedIndex: selectedIndex,
+    isDarkMode: _isDarkMode,
+    userName: _userName,
+    userNameController: _userNameController,
+    userNameFieldKey: _userNameFieldKey,
+    onUserNameChanged: _updateUserName,
+    onThemeModeChanged: _setDarkMode,
+    onIndexChanged: (index) {
+      setState(() {
+        selectedIndex = index;
+      });
+    },
+    onSelectPet: _selectPet,
+    onAddPet: _addPet,
+    onUpdatePet: _updatePet,
+    onDeletePet: _deletePet,
+  );
+
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      navigatorKey: widget.navigatorKey,
-      debugShowCheckedModeBanner: false,
-      title: 'Patili Dostlar',
-      theme: ThemeData(
+    ThemeData createTheme(Brightness brightness) {
+      final scheme = ColorScheme.fromSeed(
+        seedColor: activeTheme.accentForSurface,
+        brightness: brightness,
+      ).copyWith(secondary: const Color(0xFF4490AD));
+      return ThemeData(
         useMaterial3: true,
-        scaffoldBackgroundColor: const Color(0xFFF9F8F5),
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: activeTheme.accentForSurface,
-        ),
+        brightness: brightness,
+        scaffoldBackgroundColor: brightness == Brightness.dark
+            ? const Color(0xFF121212)
+            : const Color(0xFFFDF6F2),
+        colorScheme: scheme,
         fontFamily: 'Roboto',
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFFF9F8F5),
+        appBarTheme: AppBarTheme(
+          backgroundColor: brightness == Brightness.dark
+              ? const Color(0xFF121212)
+              : const Color(0xFFFDF6F2),
           elevation: 0,
           centerTitle: false,
         ),
-      ),
-      home: MainScreen(
-        pets: pets,
-        reminderPets: _reminderPets,
-        activePetIndex: activePetIndex,
-        selectedPet: selectedPet,
-        furTheme: activeTheme,
-        primaryColor: primaryColor,
-        secondaryColor: secondaryColor,
-        selectedIndex: selectedIndex,
-        onIndexChanged: (index) {
-          setState(() {
-            selectedIndex = index;
-          });
-        },
-        onSelectPet: _selectPet,
-        onAddPet: _addPet,
-        onUpdatePet: _updatePet,
-        onDeletePet: _deletePet,
+      );
+    }
+
+    return MaterialApp(
+      navigatorKey: widget.navigatorKey,
+      debugShowCheckedModeBanner: false,
+      title: 'Patİzi',
+      theme: createTheme(Brightness.light),
+      darkTheme: createTheme(Brightness.dark),
+      themeMode: _isDarkMode ? ThemeMode.dark : ThemeMode.light,
+      home: AyPatiLaunchGate(
+        loading: !_petsLoaded || !_settingsLoaded || !_userNameLoaded,
+        mainScreen: _buildMainScreen(),
       ),
     );
   }
@@ -1759,6 +1949,12 @@ class MainScreen extends StatelessWidget {
   final Color primaryColor;
   final Color secondaryColor;
   final int selectedIndex;
+  final bool isDarkMode;
+  final String userName;
+  final TextEditingController? userNameController;
+  final GlobalKey<FormFieldState<String>>? userNameFieldKey;
+  final ValueChanged<String>? onUserNameChanged;
+  final Future<void> Function(bool) onThemeModeChanged;
   final Function(int) onIndexChanged;
   final Future<void> Function(int) onSelectPet;
   final Future<void> Function(Pet) onAddPet;
@@ -1775,6 +1971,12 @@ class MainScreen extends StatelessWidget {
     required this.primaryColor,
     required this.secondaryColor,
     required this.selectedIndex,
+    required this.isDarkMode,
+    this.userName = '',
+    this.userNameController,
+    this.userNameFieldKey,
+    this.onUserNameChanged,
+    required this.onThemeModeChanged,
     required this.onIndexChanged,
     required this.onSelectPet,
     required this.onAddPet,
@@ -1792,6 +1994,14 @@ class MainScreen extends StatelessWidget {
   }
 
   Future<void> _openPetDetail(BuildContext context, int index) async {
+    await _openPetDetailForAction(context, index);
+  }
+
+  Future<void> _openPetDetailForAction(
+    BuildContext context,
+    int index, {
+    PetDetailQuickAction? quickAction,
+  }) async {
     final pet = pets[index];
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -1799,6 +2009,7 @@ class MainScreen extends StatelessWidget {
           pet: pet,
           isActive: index == activePetIndex,
           canDelete: pets.length > 1,
+          initialQuickAction: quickAction,
           onSelectAsActive: () async {
             await onSelectPet(index);
           },
@@ -1810,6 +2021,20 @@ class MainScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _openQuickAction(
+    BuildContext context,
+    PetDetailQuickAction action,
+  ) async {
+    if (pets.isEmpty) {
+      await _openAddPetScreen(context);
+      return;
+    }
+    final index = activePetIndex >= 0 && activePetIndex < pets.length
+        ? activePetIndex
+        : 0;
+    await _openPetDetailForAction(context, index, quickAction: action);
+  }
+
   void _openReminders(BuildContext context) {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -1819,31 +2044,79 @@ class MainScreen extends StatelessWidget {
     );
   }
 
+  void _openSettings(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SettingsScreen(
+          pet: selectedPet,
+          isDarkMode: isDarkMode,
+          onThemeModeChanged: onThemeModeChanged,
+          onUpdatePet: onUpdatePet,
+        ),
+      ),
+    );
+  }
+
+  void _openSupport(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => SupportScreen(theme: furTheme)),
+    );
+  }
+
+  void _openPrivacy(BuildContext context) {
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const PrivacyDataScreen()));
+  }
+
+  void _openAbout(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => AboutScreen(theme: furTheme)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final screens = <Widget>[
-      DostlarHomeScreen(
+      HomeDashboardScreen(
         pets: pets,
         activePetIndex: activePetIndex,
         selectedPet: selectedPet,
-        furTheme: furTheme,
+        userName: userName,
         onSelectPet: onSelectPet,
         onAddPetTap: () => _openAddPetScreen(context),
         onOpenPetDetail: (index) => _openPetDetail(context, index),
+        onOpenReminders: () => _openReminders(context),
+        onOpenStreetFriends: () => onIndexChanged(3),
+        onOpenStatistics: () => onIndexChanged(2),
+        onAddFood: () => _openQuickAction(context, PetDetailQuickAction.food),
+        onAddWater: () => _openQuickAction(context, PetDetailQuickAction.water),
+        onAddWeight: () =>
+            _openQuickAction(context, PetDetailQuickAction.weight),
+        onAddHealth: () =>
+            _openQuickAction(context, PetDetailQuickAction.health),
       ),
       HealthScreen(pet: selectedPet, primaryColor: primaryColor),
       StatisticsScreen(pet: selectedPet, primaryColor: primaryColor),
-      StoreScreen(primaryColor: primaryColor),
+      StreetFriendsScreen(primaryColor: primaryColor),
       ProfileScreen(
         pets: pets,
         activePetIndex: activePetIndex,
         pet: selectedPet,
         primaryColor: primaryColor,
+        userName: userName,
+        userNameController: userNameController,
+        userNameFieldKey: userNameFieldKey,
+        onUserNameChanged: onUserNameChanged,
         onOpenReminders: () => _openReminders(context),
         onSelectPet: onSelectPet,
         onUpdatePet: onUpdatePet,
         onAddPetTap: () => _openAddPetScreen(context),
         onOpenPetDetail: (index) => _openPetDetail(context, index),
+        onOpenSettings: () => _openSettings(context),
+        onOpenSupport: () => _openSupport(context),
+        onOpenPrivacy: () => _openPrivacy(context),
+        onOpenAbout: () => _openAbout(context),
       ),
     ];
 
@@ -1877,6 +2150,597 @@ class MainScreen extends StatelessWidget {
   }
 }
 
+// Selamlamada kullanılan günü UTC takvim tarihine çevirerek saat dilimi farkını kaldırır.
+DateTime _calendarDay(DateTime value) =>
+    DateTime.utc(value.year, value.month, value.day);
+
+// Saat aralığına göre selamı üretir; ad yoksa günün numarasına bağlı sabit ön ek ekler.
+String buildHomeGreetingTitle(DateTime now, String userName) {
+  late final String greeting;
+  late final String emoji;
+  if (now.hour >= 5 && now.hour < 11) {
+    greeting = 'Günaydın';
+    emoji = '☀️';
+  } else if (now.hour >= 11 && now.hour < 17) {
+    greeting = 'Merhaba';
+    emoji = '👋';
+  } else if (now.hour >= 17 && now.hour < 22) {
+    greeting = 'İyi akşamlar';
+    emoji = '🌙';
+  } else {
+    greeting = 'İyi geceler';
+    emoji = '😴';
+  }
+
+  final name = userName.trim();
+  if (name.isNotEmpty) return '$greeting, $name $emoji';
+
+  const prefixes = ['Miyav! ', 'Hoş geldin! ', 'Pati pati! ', ''];
+  return '${prefixes[now.day % prefixes.length]}$greeting $emoji';
+}
+
+// Bugün dahil geriye doğru, öğün girilmiş art arda günleri sayar.
+int consecutiveMealDayStreak(List<YemekKaydi> meals, DateTime now) {
+  final mealDays = meals.map((meal) => _calendarDay(meal.tarih)).toSet();
+  var currentDay = _calendarDay(now);
+  var streak = 0;
+  while (mealDays.contains(currentDay)) {
+    streak++;
+    currentDay = currentDay.subtract(const Duration(days: 1));
+  }
+  return streak;
+}
+
+// Öncelik sırasıyla seçili hayvanın aşı ve bugünkü öğün kayıtlarından mesaj üretir.
+String buildHomeCareMessage(
+  Pet? pet,
+  PetCareData? care,
+  HealthData? health,
+  DateTime now,
+) {
+  const fallback = 'Bugün dostlarının bakımını birlikte takip edelim.';
+  if (pet == null || care == null || health == null) return fallback;
+
+  final today = _calendarDay(now);
+  final petName = pet.name.trim().isEmpty ? 'dostun' : pet.name.trim();
+  final vaccines = StatisticsCalculator.vaccinesForPet(
+    petId: pet.id,
+    careData: care,
+    healthData: health,
+  );
+  final hasOverdueVaccine = vaccines.any(
+    (vaccine) =>
+        vaccine.yapilanTarih == null &&
+        _calendarDay(vaccine.planlananTarih).isBefore(today),
+  );
+  if (hasOverdueVaccine) {
+    return '$petName için geciken bir aşı var, veterinerine danışabilirsin.';
+  }
+
+  final upcomingVaccines =
+      vaccines
+          .where(
+            (vaccine) =>
+                vaccine.yapilanTarih == null &&
+                !_calendarDay(vaccine.planlananTarih).isBefore(today),
+          )
+          .toList()
+        ..sort(
+          (first, second) =>
+              _calendarDay(first.planlananTarih)
+                  .compareTo(_calendarDay(second.planlananTarih)),
+        );
+  if (upcomingVaccines.isNotEmpty) {
+    final vaccine = upcomingVaccines.first;
+    final daysRemaining = _calendarDay(vaccine.planlananTarih)
+        .difference(today)
+        .inDays;
+    if (daysRemaining <= 7) {
+      final vaccineName = vaccine.asiAdi.trim().isEmpty
+          ? 'Aşı'
+          : vaccine.asiAdi.trim();
+      return daysRemaining == 0
+          ? '$petName için $vaccineName bugün.'
+          : '$petName için $vaccineName $daysRemaining gün kaldı.';
+    }
+  }
+
+  final hasMealToday = care.yemekler.any(
+    (meal) => _calendarDay(meal.tarih) == today,
+  );
+  if (!hasMealToday) {
+    return 'Bugün $petName için ilk öğünü kaydedelim mi?';
+  }
+
+  final streak = consecutiveMealDayStreak(care.yemekler, now);
+  if (streak >= 3) {
+    return '$streak gündür düzenli bakım yapıyorsun, $petName mutlu 🐾';
+  }
+  return fallback;
+}
+
+class HomeDashboardScreen extends StatefulWidget {
+  final List<Pet> pets;
+  final int activePetIndex;
+  final Pet selectedPet;
+  final String userName;
+  final Future<void> Function(int) onSelectPet;
+  final VoidCallback onAddPetTap;
+  final Future<void> Function(int) onOpenPetDetail;
+  final VoidCallback onOpenReminders;
+  final VoidCallback onOpenStreetFriends;
+  final VoidCallback onOpenStatistics;
+  final Future<void> Function() onAddFood;
+  final Future<void> Function() onAddWater;
+  final Future<void> Function() onAddWeight;
+  final Future<void> Function() onAddHealth;
+
+  const HomeDashboardScreen({
+    super.key,
+    required this.pets,
+    required this.activePetIndex,
+    required this.selectedPet,
+    this.userName = '',
+    required this.onSelectPet,
+    required this.onAddPetTap,
+    required this.onOpenPetDetail,
+    required this.onOpenReminders,
+    required this.onOpenStreetFriends,
+    required this.onOpenStatistics,
+    required this.onAddFood,
+    required this.onAddWater,
+    required this.onAddWeight,
+    required this.onAddHealth,
+  });
+
+  @override
+  State<HomeDashboardScreen> createState() => _HomeDashboardScreenState();
+}
+
+class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
+  Map<String, PetCareData> _careByPet = {};
+  Map<String, HealthData> _healthByPet = {};
+  List<Reminder> _reminders = [];
+  bool _loading = true;
+  String? _loadError;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDashboardData();
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeDashboardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldPetIds = oldWidget.pets.map((pet) => pet.id).join('|');
+    final newPetIds = widget.pets.map((pet) => pet.id).join('|');
+    if (oldPetIds != newPetIds) _loadDashboardData();
+  }
+
+  Future<void> _loadDashboardData() async {
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
+    try {
+      final petData = await Future.wait(
+        widget.pets.map((pet) async {
+          final care = await PetCareStorage.loadForPet(pet.id);
+          final health = await HealthStorageService.loadForPet(pet.id);
+          return (care: care, health: health);
+        }),
+      );
+      final reminders = await ReminderStorage.load();
+      if (!mounted) return;
+      setState(() {
+        _careByPet = {
+          for (var index = 0; index < widget.pets.length; index++)
+            widget.pets[index].id: petData[index].care,
+        };
+        _healthByPet = {
+          for (var index = 0; index < widget.pets.length; index++)
+            widget.pets[index].id: petData[index].health,
+        };
+        _reminders = reminders;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadError = 'Bakım verileri yüklenemedi: $error';
+      });
+    }
+  }
+
+  bool _sameDay(DateTime first, DateTime second) =>
+      first.year == second.year &&
+      first.month == second.month &&
+      first.day == second.day;
+
+  bool _isWithinLast30Days(DateTime value, DateTime now) {
+    final today = DateTime(now.year, now.month, now.day);
+    final firstDay = today.subtract(const Duration(days: 29));
+    final date = DateTime(value.year, value.month, value.day);
+    return !date.isBefore(firstDay) && !date.isAfter(today);
+  }
+
+  DateTime _dateInMonth(DateTime base, int monthOffset) {
+    final month = DateTime(base.year, base.month + monthOffset, 1);
+    final lastDay = DateTime(month.year, month.month + 1, 0).day;
+    return DateTime(
+      month.year,
+      month.month,
+      math.min(base.day, lastDay),
+      base.hour,
+      base.minute,
+      base.second,
+    );
+  }
+
+  DateTime _reminderOccurrence(Reminder reminder, DateTime now) {
+    final scheduled = reminder.scheduledAt;
+    if (reminder.repeat == ReminderRepeat.once || scheduled.isAfter(now)) {
+      return scheduled;
+    }
+    final today = DateTime(now.year, now.month, now.day);
+    final scheduledDay = DateTime(
+      scheduled.year,
+      scheduled.month,
+      scheduled.day,
+    );
+    final daysSince = today.difference(scheduledDay).inDays;
+
+    switch (reminder.repeat) {
+      case ReminderRepeat.once:
+        return scheduled;
+      case ReminderRepeat.daily:
+        return DateTime(
+          today.year,
+          today.month,
+          today.day,
+          scheduled.hour,
+          scheduled.minute,
+          scheduled.second,
+        );
+      case ReminderRepeat.weekly:
+        return scheduled.add(Duration(days: (daysSince ~/ 7) * 7));
+      case ReminderRepeat.monthly:
+        final monthsSince =
+            (today.year - scheduled.year) * 12 + today.month - scheduled.month;
+        return _dateInMonth(scheduled, monthsSince);
+      case ReminderRepeat.custom:
+        final interval = reminder.customIntervalDays < 1
+            ? 1
+            : reminder.customIntervalDays;
+        return scheduled.add(
+          Duration(days: (daysSince ~/ interval) * interval),
+        );
+    }
+  }
+
+  List<DashboardReminder> _visibleReminders(Pet? activePet, DateTime now) {
+    if (activePet == null) return const [];
+    final active =
+        _reminders
+            .where(
+              (reminder) =>
+                  reminder.petId == activePet.id &&
+                  reminder.status == ReminderStatus.active,
+            )
+            .map((reminder) {
+              final occurrence = _reminderOccurrence(reminder, now);
+              final matchingPets = widget.pets.where(
+                (pet) => pet.id == reminder.petId,
+              );
+              final reminderPet = matchingPets.isEmpty
+                  ? null
+                  : matchingPets.first;
+              return (
+                reminder: reminder,
+                occurrence: occurrence,
+                pet: reminderPet,
+              );
+            })
+            .toList()
+          ..sort((a, b) {
+            final aOverdue = a.occurrence.isBefore(now);
+            final bOverdue = b.occurrence.isBefore(now);
+            if (aOverdue != bOverdue) return aOverdue ? -1 : 1;
+            return a.occurrence.compareTo(b.occurrence);
+          });
+
+    return active.take(3).map((item) {
+      final pet = item.pet ?? activePet;
+      return DashboardReminder(
+        title: item.reminder.title,
+        petName: pet.name,
+        petEmoji: pet.emoji,
+        category: item.reminder.category.label,
+        scheduledAt: item.occurrence,
+        overdue: item.occurrence.isBefore(now),
+      );
+    }).toList();
+  }
+
+  int _dueReminderCount(DateTime now, String? petId) {
+    if (petId == null) return 0;
+    return _reminders.where((reminder) {
+      if (reminder.petId != petId || reminder.status != ReminderStatus.active) {
+        return false;
+      }
+      return !_reminderOccurrence(reminder, now).isAfter(now);
+    }).length;
+  }
+
+  bool _hasCareRecords(PetCareData? data) =>
+      data != null &&
+      (data.asilar.isNotEmpty ||
+          data.yemekler.isNotEmpty ||
+          data.sular.isNotEmpty ||
+          data.kilolar.isNotEmpty ||
+          data.kontroller.isNotEmpty);
+
+  DashboardPetProfile _profileData(Pet pet) {
+    final data = _careByPet[pet.id];
+    final today = DateTime.now();
+    final sortedWeights = data == null
+        ? const <KiloKaydi>[]
+        : Istatistik.kiloAnalizi(data.kilolar).siraliKayitlar;
+    final latestWeight = sortedWeights.isEmpty ? null : sortedWeights.last;
+    final hasOverdueVaccine =
+        data?.asilar.any(
+          (vaccine) =>
+              vaccine.yapilanTarih == null &&
+              DateTime(
+                vaccine.planlananTarih.year,
+                vaccine.planlananTarih.month,
+                vaccine.planlananTarih.day,
+              ).isBefore(DateTime(today.year, today.month, today.day)),
+        ) ??
+        false;
+    final status = !_hasCareRecords(data)
+        ? 'Henüz bakım kaydı yok'
+        : hasOverdueVaccine
+        ? 'Gecikmiş aşı kaydı'
+        : 'Bakım takibi kayıtlı';
+    final theme = pet.colorTheme;
+    return DashboardPetProfile(
+      id: pet.id,
+      name: pet.name,
+      type: pet.type,
+      breed: pet.breed,
+      age: pet.age,
+      gender: pet.gender,
+      emoji: pet.emoji,
+      photoPath: pet.galleryImagePath,
+      status: status,
+      lastWeight: latestWeight == null
+          ? 'Kayıt yok'
+          : '${latestWeight.kiloKg.toStringAsFixed(1)} kg · '
+                '${_formatDashboardDate(latestWeight.tarih)}',
+      selected: pet.id == widget.selectedPet.id,
+      primary: theme.accentForSurface,
+      light: theme.light,
+      dark: theme.dark,
+      textOnPrimary: theme.textOnPrimary,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final activePets = widget.pets.where(
+      (pet) => pet.id == widget.selectedPet.id,
+    );
+    final activePet = activePets.isEmpty ? null : activePets.first;
+    final care = activePet == null
+        ? null
+        : _careByPet[activePet.id] ?? PetCareData.empty();
+    final theme = widget.selectedPet.colorTheme;
+    final todayFood =
+        care?.yemekler.where((entry) => _sameDay(entry.tarih, now)).length ?? 0;
+    final todayWater =
+        care?.sular.where((entry) => _sameDay(entry.tarih, now)).length ?? 0;
+    final healthPending = care == null
+        ? 0
+        : care.asilar
+                  .where(
+                    (entry) =>
+                        entry.yapilanTarih == null &&
+                        !DateTime(
+                          entry.planlananTarih.year,
+                          entry.planlananTarih.month,
+                          entry.planlananTarih.day,
+                        ).isBefore(DateTime(now.year, now.month, now.day)),
+                  )
+                  .length +
+              care.kontroller
+                  .where(
+                    (entry) => !DateTime(
+                      entry.planlananTarih.year,
+                      entry.planlananTarih.month,
+                      entry.planlananTarih.day,
+                    ).isBefore(DateTime(now.year, now.month, now.day)),
+                  )
+                  .length;
+    final overdueHealth = care == null
+        ? 0
+        : care.asilar
+                  .where(
+                    (entry) =>
+                        entry.yapilanTarih == null &&
+                        DateTime(
+                          entry.planlananTarih.year,
+                          entry.planlananTarih.month,
+                          entry.planlananTarih.day,
+                        ).isBefore(DateTime(now.year, now.month, now.day)),
+                  )
+                  .length +
+              care.kontroller
+                  .where(
+                    (entry) => DateTime(
+                      entry.planlananTarih.year,
+                      entry.planlananTarih.month,
+                      entry.planlananTarih.day,
+                    ).isBefore(DateTime(now.year, now.month, now.day)),
+                  )
+                  .length;
+    final sortedWeights = care == null
+        ? const <KiloKaydi>[]
+        : Istatistik.kiloAnalizi(care.kilolar).siraliKayitlar;
+    final latestWeight = sortedWeights.isEmpty ? null : sortedWeights.last;
+    final previousWeight = sortedWeights.length > 1
+        ? sortedWeights[sortedWeights.length - 2]
+        : null;
+    final weightDifference = latestWeight == null || previousWeight == null
+        ? 'Karşılaştırma için veri yok'
+        : '${latestWeight.kiloKg - previousWeight.kiloKg >= 0 ? '+' : ''}'
+              '${(latestWeight.kiloKg - previousWeight.kiloKg).toStringAsFixed(2)} kg';
+    final thirtyDayStart = DateTime(
+      now.year,
+      now.month,
+      now.day,
+    ).subtract(const Duration(days: 29));
+    final recentWeights =
+        care?.kilolar
+            .where((entry) => !entry.tarih.isBefore(thirtyDayStart))
+            .toList() ??
+        const <KiloKaydi>[];
+    final recentHealthCount = care == null
+        ? 0
+        : care.asilar
+                  .where(
+                    (entry) => _isWithinLast30Days(
+                      entry.yapilanTarih ?? entry.planlananTarih,
+                      now,
+                    ),
+                  )
+                  .length +
+              care.kontroller
+                  .where(
+                    (entry) => _isWithinLast30Days(entry.planlananTarih, now),
+                  )
+                  .length;
+    final completedCareCount = care == null
+        ? 0
+        : care.yemekler
+                  .where((entry) => _isWithinLast30Days(entry.tarih, now))
+                  .length +
+              care.sular
+                  .where((entry) => _isWithinLast30Days(entry.tarih, now))
+                  .length +
+              care.asilar
+                  .where(
+                    (entry) =>
+                        entry.yapilanTarih != null &&
+                        _isWithinLast30Days(entry.yapilanTarih!, now),
+                  )
+                  .length;
+    final profiles = widget.pets.map(_profileData).toList();
+
+    return HomeDashboardWidgets(
+      pets: profiles,
+      reminders: _visibleReminders(activePet, now),
+      welcomeTitle: buildHomeGreetingTitle(now, widget.userName),
+      welcomeMessage: buildHomeCareMessage(
+        activePet,
+        _loading || _loadError != null ? null : care,
+        _loading || _loadError != null || activePet == null
+            ? null
+            : _healthByPet[activePet.id],
+        now,
+      ),
+      reminderBadgeCount: _dueReminderCount(now, activePet?.id),
+      accent: theme.accentForSurface,
+      lightAccent: theme.light,
+      foodValue: care == null
+          ? '—'
+          : todayFood == 0
+          ? '0 kayıt'
+          : '$todayFood kayıt',
+      foodCaption: activePet == null
+          ? 'Önce dost ekleyin'
+          : todayFood == 0
+          ? 'Henüz kayıt yok'
+          : 'Bugün',
+      waterValue: care == null
+          ? '—'
+          : todayWater == 0
+          ? '0 kayıt'
+          : '$todayWater kayıt',
+      waterCaption: activePet == null
+          ? 'Önce dost ekleyin'
+          : todayWater == 0
+          ? 'Henüz kayıt yok'
+          : 'Bugün',
+      healthValue: care == null ? '—' : '$healthPending işlem',
+      healthCaption: overdueHealth > 0
+          ? '$overdueHealth gecikmiş'
+          : healthPending == 0
+          ? 'Yaklaşan işlem yok'
+          : 'Planlı işlem',
+      healthNeedsAttention: overdueHealth > 0,
+      weightValue: latestWeight == null
+          ? care == null
+                ? '—'
+                : 'Henüz kayıt yok'
+          : '${latestWeight.kiloKg.toStringAsFixed(1)} kg',
+      weightCaption: latestWeight == null
+          ? 'Kilo ölçümü ekleyin'
+          : 'Son ölçüm ${_formatDashboardDate(latestWeight.tarih)}',
+      weightChange: weightDifference,
+      recentHealthCount: recentHealthCount,
+      completedCareCount: completedCareCount,
+      growthChart: recentWeights.length >= 2
+          ? KiloGrafikKarti(
+              analiz: Istatistik.kiloAnalizi(recentWeights),
+              theme: theme,
+            )
+          : null,
+      dataError: _loadError,
+      loading: _loading,
+      onRefresh: _loadDashboardData,
+      onOpenReminders: widget.onOpenReminders,
+      onSelectPet: (id) {
+        final index = widget.pets.indexWhere((pet) => pet.id == id);
+        if (index >= 0) widget.onSelectPet(index);
+      },
+      onOpenPet: (id) async {
+        final index = widget.pets.indexWhere((pet) => pet.id == id);
+        if (index >= 0) {
+          await widget.onOpenPetDetail(index);
+          await _loadDashboardData();
+        }
+      },
+      onAddPet: widget.onAddPetTap,
+      onAddFood: () async {
+        await widget.onAddFood();
+        await _loadDashboardData();
+      },
+      onAddWater: () async {
+        await widget.onAddWater();
+        await _loadDashboardData();
+      },
+      onAddWeight: () async {
+        await widget.onAddWeight();
+        await _loadDashboardData();
+      },
+      onAddHealth: () async {
+        await widget.onAddHealth();
+        await _loadDashboardData();
+      },
+      onOpenStreetFriends: widget.onOpenStreetFriends,
+      onOpenStatistics: widget.onOpenStatistics,
+    );
+  }
+}
+
+String _formatDashboardDate(DateTime date) =>
+    '${date.day.toString().padLeft(2, '0')}.'
+    '${date.month.toString().padLeft(2, '0')}';
+
 class AnimatedPawNavigation extends StatefulWidget {
   final int selectedIndex;
   final ValueChanged<int> onIndexChanged;
@@ -1908,6 +2772,8 @@ class _AnimatedPawNavigationState extends State<AnimatedPawNavigation>
     _PawNavItem(
       label: 'Ana Sayfa',
       glyph: _NavigationGlyph.home,
+      iconAsset: 'assets/paws/ana_sayfa_logo.png',
+      iconKey: 'home-navigation-logo',
       pawAsset: 'assets/paws/paw_black.png',
     ),
     _PawNavItem(
@@ -1921,8 +2787,10 @@ class _AnimatedPawNavigationState extends State<AnimatedPawNavigation>
       pawAsset: 'assets/paws/paw_calico.png',
     ),
     _PawNavItem(
-      label: 'Mağaza',
-      glyph: _NavigationGlyph.store,
+      label: 'Sokak Dostları',
+      glyph: _NavigationGlyph.streetFriends,
+      iconAsset: 'assets/paws/sokak_logo.png',
+      iconKey: 'street-friends-navigation-logo',
       pawAsset: 'assets/paws/paw_ginger.png',
     ),
     _PawNavItem(
@@ -2048,8 +2916,9 @@ class _AnimatedPawNavigationState extends State<AnimatedPawNavigation>
 
   @override
   Widget build(BuildContext context) {
+    final surface = Theme.of(context).colorScheme.surface;
     return Container(
-      color: Colors.white,
+      color: surface,
       child: SafeArea(
         top: false,
         child: LayoutBuilder(
@@ -2077,10 +2946,7 @@ class _AnimatedPawNavigationState extends State<AnimatedPawNavigation>
                         height: _barHeight,
                         child: Container(
                           decoration: BoxDecoration(
-                            color: Colors.white,
-                            border: Border(
-                              top: BorderSide(color: Colors.grey.shade200),
-                            ),
+                            color: surface,
                             boxShadow: [
                               BoxShadow(
                                 color: Colors.black.withValues(alpha: 0.08),
@@ -2093,6 +2959,7 @@ class _AnimatedPawNavigationState extends State<AnimatedPawNavigation>
                             children: List.generate(_items.length, (index) {
                               final item = _items[index];
                               final selected = index == activeIndex;
+                              final iconAsset = item.iconAsset;
                               return Expanded(
                                 child: Material(
                                   color: Colors.transparent,
@@ -2109,15 +2976,39 @@ class _AnimatedPawNavigationState extends State<AnimatedPawNavigation>
                                           mainAxisAlignment:
                                               MainAxisAlignment.center,
                                           children: [
-                                            CustomPaint(
-                                              size: const Size(28, 28),
-                                              painter: _NavigationGlyphPainter(
-                                                glyph: item.glyph,
-                                                color: selected
-                                                    ? widget.activeColor
-                                                    : Colors.grey.shade600,
+                                            if (iconAsset != null)
+                                              SizedBox(
+                                                key: ValueKey<String>(
+                                                  item.iconKey!,
+                                                ),
+                                                width: 28,
+                                                height: 28,
+                                                child: ColorFiltered(
+                                                  colorFilter: ColorFilter.mode(
+                                                    selected
+                                                        ? widget.activeColor
+                                                        : Colors.grey.shade600,
+                                                    BlendMode.srcIn,
+                                                  ),
+                                                  child: Image.asset(
+                                                    iconAsset,
+                                                    fit: BoxFit.contain,
+                                                  ),
+                                                ),
+                                              )
+                                            else
+                                              CustomPaint(
+                                                size: const Size(28, 28),
+                                                painter:
+                                                    _NavigationGlyphPainter(
+                                                      glyph: item.glyph,
+                                                      color: selected
+                                                          ? widget.activeColor
+                                                          : Colors
+                                                                .grey
+                                                                .shade600,
+                                                    ),
                                               ),
-                                            ),
                                             const SizedBox(height: 4),
                                             Text(
                                               item.label,
@@ -2176,17 +3067,21 @@ class _AnimatedPawNavigationState extends State<AnimatedPawNavigation>
   }
 }
 
-enum _NavigationGlyph { home, health, statistics, store, profile }
+enum _NavigationGlyph { home, health, statistics, streetFriends, profile }
 
 class _PawNavItem {
   final String label;
   final _NavigationGlyph glyph;
+  final String? iconAsset;
+  final String? iconKey;
   final String pawAsset;
 
   const _PawNavItem({
     required this.label,
     required this.glyph,
     required this.pawAsset,
+    this.iconAsset,
+    this.iconKey,
   });
 }
 
@@ -2203,7 +3098,7 @@ class _NavigationGlyphPainter extends CustomPainter {
     final stroke = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8
+      ..strokeWidth = 1.7
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     final fill = Paint()
@@ -2247,42 +3142,35 @@ class _NavigationGlyphPainter extends CustomPainter {
           ..cubicTo(25, 17, 17, 22, 14, 25)
           ..close();
         canvas.drawPath(heart, stroke);
-        _drawPaw(canvas, const Offset(14, 14), 0.62, fill);
+        _drawPaw(canvas, const Offset(14, 14), 0.62, stroke);
       case _NavigationGlyph.statistics:
-        final axes = Path()
-          ..moveTo(4, 4)
-          ..lineTo(4, 24)
-          ..lineTo(25, 24);
-        final trend = Path()
-          ..moveTo(7, 19)
-          ..lineTo(12, 14)
-          ..lineTo(16, 17)
-          ..lineTo(23, 8);
-        canvas
-          ..drawPath(axes, stroke)
-          ..drawPath(trend, stroke)
-          ..drawLine(const Offset(19, 8), const Offset(23, 8), stroke)
-          ..drawLine(const Offset(23, 8), const Offset(23, 12), stroke)
-          ..drawLine(const Offset(8, 24), const Offset(8, 20), stroke)
-          ..drawLine(const Offset(13, 24), const Offset(13, 17), stroke)
-          ..drawLine(const Offset(18, 24), const Offset(18, 19), stroke);
-      case _NavigationGlyph.store:
-        canvas
-          ..drawLine(const Offset(3, 14), const Offset(25, 14), stroke)
-          ..drawLine(const Offset(5, 14), const Offset(8, 23), stroke)
-          ..drawLine(const Offset(23, 14), const Offset(20, 23), stroke)
-          ..drawLine(const Offset(8, 23), const Offset(20, 23), stroke);
-        _drawPaw(canvas, const Offset(14, 10), 0.47, fill);
-        canvas.drawArc(
-          const Rect.fromLTRB(5, 18, 23, 25),
-          0,
-          math.pi,
-          false,
-          stroke,
+        final chartFrame = RRect.fromRectAndRadius(
+          const Rect.fromLTWH(3, 3, 22, 22),
+          const Radius.circular(4),
         );
+        final trend = Path()
+          ..moveTo(7, 18)
+          ..lineTo(11, 14)
+          ..lineTo(15, 16)
+          ..lineTo(21, 9);
+        canvas
+          ..drawRRect(chartFrame, stroke)
+          ..drawPath(trend, stroke);
+      case _NavigationGlyph.streetFriends:
+        final marker = Path()
+          ..moveTo(14, 25)
+          ..cubicTo(12, 22, 5, 15, 5, 10)
+          ..arcToPoint(
+            const Offset(23, 10),
+            radius: const Radius.circular(9),
+            clockwise: false,
+          )
+          ..cubicTo(23, 15, 16, 22, 14, 25)
+          ..close();
+        canvas.drawPath(marker, stroke);
+        canvas.drawCircle(const Offset(14, 10), 3, stroke);
       case _NavigationGlyph.profile:
-        _drawPaw(canvas, const Offset(10, 10), 0.68, fill, angle: -0.22);
-        _drawPaw(canvas, const Offset(19, 19), 0.68, fill, angle: -0.22);
+        _drawPaw(canvas, const Offset(14, 14), 0.92, stroke);
     }
     canvas.restore();
   }
@@ -2294,6 +3182,15 @@ class _NavigationGlyphPainter extends CustomPainter {
     Paint paint, {
     double angle = 0,
   }) {
+    final pad = Path()
+      ..moveTo(-5.4, 1)
+      ..cubicTo(-4.4, -1.3, -2.6, -2.8, 0, -2.8)
+      ..cubicTo(2.6, -2.8, 4.4, -1.3, 5.4, 1)
+      ..cubicTo(8.1, 2.8, 7.2, 6.1, 4.4, 6.8)
+      ..cubicTo(2.5, 7.5, 1.1, 6, 0, 6.2)
+      ..cubicTo(-1.1, 6, -2.5, 7.5, -4.4, 6.8)
+      ..cubicTo(-7.2, 6.1, -8.1, 2.8, -5.4, 1)
+      ..close();
     canvas
       ..save()
       ..translate(center.dx, center.dy)
@@ -2324,13 +3221,7 @@ class _NavigationGlyphPainter extends CustomPainter {
         Rect.fromCenter(center: const Offset(5.3, -3.4), width: 3.8, height: 5),
         paint,
       )
-      ..drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(center: const Offset(0, 2), width: 11, height: 9),
-          const Radius.elliptical(5.5, 4.5),
-        ),
-        paint,
-      )
+      ..drawPath(pad, paint)
       ..restore();
   }
 
@@ -2495,7 +3386,7 @@ class _DostlarHomeScreenState extends State<DostlarHomeScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: const [
                           Text(
-                            'Patili Dostlar',
+                            'Patİzi',
                             style: TextStyle(
                               fontSize: 28,
                               fontWeight: FontWeight.bold,
@@ -2593,7 +3484,7 @@ class _DostlarHomeScreenState extends State<DostlarHomeScreen> {
                     crossAxisCount: 2,
                     crossAxisSpacing: 12,
                     mainAxisSpacing: 12,
-                    childAspectRatio: 0.78,
+                    childAspectRatio: 0.62,
                   ),
                   delegate: SliverChildBuilderDelegate(
                     (context, index) => _PetPlatformCard(
@@ -2748,10 +3639,12 @@ class _PetPlatformCard extends StatelessWidget {
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       _PetAvatar(pet: pet, size: 58),
-                      const Spacer(),
                       _OwnershipChip(pet: pet),
                     ],
                   ),
@@ -3607,15 +4500,16 @@ class _PetTag extends StatelessWidget {
 
 class AddPetScreen extends StatefulWidget {
   final FurColorTheme initialTheme;
+  final Pet? initialPet;
 
-  const AddPetScreen({super.key, required this.initialTheme});
+  const AddPetScreen({super.key, required this.initialTheme, this.initialPet});
 
   @override
   State<AddPetScreen> createState() => _AddPetScreenState();
 }
 
 class _AddPetScreenState extends State<AddPetScreen> {
-  final String _petId = 'pet_${DateTime.now().microsecondsSinceEpoch}';
+  late final String _petId;
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _breedController = TextEditingController();
@@ -3627,10 +4521,11 @@ class _AddPetScreenState extends State<AddPetScreen> {
   final _careController = TextEditingController();
 
   String _selectedType = 'Kedi';
-  String _selectedFurColor = FurColorTheme.options.first.name;
+  String? _selectedFurColor = FurColorTheme.options.first.name;
   String _selectedGender = 'Belirtilmedi';
   int? _customThemeColor;
   bool _isStreetPet = false;
+  bool _didSubmit = false;
   String? _galleryImagePath;
 
   static const List<String> _petTypes = [
@@ -3641,8 +4536,21 @@ class _AddPetScreenState extends State<AddPetScreen> {
     'Tavşan',
   ];
 
+  List<String> get _availablePetTypes {
+    final existingType = widget.initialPet?.type;
+    if (existingType == null || _petTypes.contains(existingType)) {
+      return _petTypes;
+    }
+    return [..._petTypes, existingType];
+  }
+
   @override
   void dispose() {
+    if (!_didSubmit &&
+        _galleryImagePath != null &&
+        _galleryImagePath != widget.initialPet?.galleryImagePath) {
+      unawaited(PetPhotoStorage.removeManaged(_galleryImagePath));
+    }
     _nameController.dispose();
     _breedController.dispose();
     _furPatternController.dispose();
@@ -3655,9 +4563,33 @@ class _AddPetScreenState extends State<AddPetScreen> {
   }
 
   FurColorTheme get _previewTheme {
-    final theme = FurColorTheme.fromName(_selectedFurColor);
+    final theme = _selectedFurColor == null
+        ? widget.initialTheme
+        : FurColorTheme.fromName(_selectedFurColor);
     final accent = _customThemeColor;
     return accent == null ? theme : theme.withAccent(Color(accent));
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.initialPet;
+    _petId = existing?.id ?? 'pet_${DateTime.now().microsecondsSinceEpoch}';
+    if (existing == null) return;
+    _nameController.text = existing.name;
+    _breedController.text = existing.breed;
+    _furPatternController.text = existing.furPattern ?? '';
+    _descriptionController.text = existing.description ?? '';
+    _ageController.text = existing.age.toString();
+    _locationController.text = existing.location ?? '';
+    _feedingController.text = existing.feedingNote ?? '';
+    _careController.text = existing.careNote ?? '';
+    _selectedType = existing.type;
+    _selectedFurColor = existing.furColor;
+    _selectedGender = existing.gender ?? 'Belirtilmedi';
+    _customThemeColor = existing.customThemeColor;
+    _isStreetPet = existing.isStreetPet;
+    _galleryImagePath = existing.galleryImagePath;
   }
 
   Future<void> _choosePhoto() async {
@@ -3666,18 +4598,23 @@ class _AddPetScreenState extends State<AddPetScreen> {
 
     final previousPath = _galleryImagePath;
     setState(() => _galleryImagePath = path);
-    await PetPhotoStorage.removeManaged(previousPath);
+    if (previousPath != widget.initialPet?.galleryImagePath) {
+      await PetPhotoStorage.removeManaged(previousPath);
+    }
   }
 
   Future<void> _removePhoto() async {
     final previousPath = _galleryImagePath;
     setState(() => _galleryImagePath = null);
-    await PetPhotoStorage.removeManaged(previousPath);
+    if (previousPath != widget.initialPet?.galleryImagePath) {
+      await PetPhotoStorage.removeManaged(previousPath);
+    }
   }
 
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
 
+    _didSubmit = true;
     final age = int.tryParse(_ageController.text.trim()) ?? 1;
     final pet = Pet(
       id: _petId,
@@ -3718,7 +4655,9 @@ class _AddPetScreenState extends State<AddPetScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Yeni Hayvan Ekle'),
+        title: Text(
+          widget.initialPet == null ? 'Yeni Hayvan Ekle' : 'Profili Düzenle',
+        ),
         foregroundColor: preview.textOnPrimary,
         flexibleSpace: Container(
           decoration: BoxDecoration(
@@ -3733,6 +4672,7 @@ class _AddPetScreenState extends State<AddPetScreen> {
       body: Form(
         key: _formKey,
         child: ListView(
+          key: const ValueKey('add-pet-form-list'),
           padding: const EdgeInsets.all(20),
           children: [
             Container(
@@ -3812,6 +4752,7 @@ class _AddPetScreenState extends State<AddPetScreen> {
             ),
             const SizedBox(height: 20),
             TextFormField(
+              key: const ValueKey('pet-name-field'),
               controller: _nameController,
               decoration: _input('Adı', 'Örn. Pamuk, Tarçın'),
               validator: (value) => value == null || value.trim().isEmpty
@@ -3849,7 +4790,7 @@ class _AddPetScreenState extends State<AddPetScreen> {
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: _petTypes.map((type) {
+              children: _availablePetTypes.map((type) {
                 final isSelected = _selectedType == type;
                 return ChoiceChip(
                   label: Text(type),
@@ -4031,6 +4972,7 @@ class _AddPetScreenState extends State<AddPetScreen> {
             SizedBox(
               height: 52,
               child: ElevatedButton.icon(
+                key: const ValueKey('pet-save-button'),
                 onPressed: _submit,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: preview.primary,
@@ -4040,9 +4982,14 @@ class _AddPetScreenState extends State<AddPetScreen> {
                   ),
                 ),
                 icon: const Icon(Icons.check),
-                label: const Text(
-                  'Kaydet ve Ekle',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                label: Text(
+                  widget.initialPet == null
+                      ? 'Kaydet ve Ekle'
+                      : 'Değişiklikleri Kaydet',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
             ),
@@ -4065,10 +5012,13 @@ class _AddPetScreenState extends State<AddPetScreen> {
 // HAYVAN DETAY SAYFASI (AŞI, YEMEK, KİLO, İSTATİSTİK)
 // ---------------------------------------------------------
 
+enum PetDetailQuickAction { food, water, weight, health }
+
 class PetDetailScreen extends StatefulWidget {
   final Pet pet;
   final bool isActive;
   final bool canDelete;
+  final PetDetailQuickAction? initialQuickAction;
   final Future<void> Function() onSelectAsActive;
   final Future<void> Function() onDelete;
 
@@ -4077,6 +5027,7 @@ class PetDetailScreen extends StatefulWidget {
     required this.pet,
     required this.isActive,
     required this.canDelete,
+    this.initialQuickAction,
     required this.onSelectAsActive,
     required this.onDelete,
   });
@@ -4101,6 +5052,25 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
     setState(() {
       _careData = loaded;
       _loading = false;
+    });
+    final action = widget.initialQuickAction;
+    if (action == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      switch (action) {
+        case PetDetailQuickAction.food:
+          _showAddYemekDialog();
+          break;
+        case PetDetailQuickAction.water:
+          _showAddSuDialog();
+          break;
+        case PetDetailQuickAction.weight:
+          _showAddKiloDialog();
+          break;
+        case PetDetailQuickAction.health:
+          _showAddKontrolDialog();
+          break;
+      }
     });
   }
 
@@ -4623,6 +5593,99 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
     }
   }
 
+  Future<void> _showAddSuDialog() async {
+    final amountController = TextEditingController();
+    final noteController = TextEditingController();
+    DateTime waterDate = DateTime.now();
+
+    final added = await showDialog<SuKaydi>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Su Kaydı Ekle'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: amountController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Miktar (ml, isteğe bağlı)',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: noteController,
+                  decoration: const InputDecoration(
+                    labelText: 'Not (isteğe bağlı)',
+                  ),
+                  maxLines: 2,
+                ),
+                Row(
+                  children: [
+                    Expanded(child: Text('Tarih: ${_formatDate(waterDate)}')),
+                    TextButton(
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: waterDate,
+                          firstDate: DateTime(2020),
+                          lastDate: DateTime(2035),
+                        );
+                        if (picked != null) {
+                          setDialogState(() => waterDate = picked);
+                        }
+                      },
+                      child: const Text('Seç'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('İptal'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final rawAmount = amountController.text.trim();
+                final amount = rawAmount.isEmpty
+                    ? null
+                    : double.tryParse(rawAmount.replaceAll(',', '.'));
+                if (rawAmount.isNotEmpty && (amount == null || amount <= 0)) {
+                  return;
+                }
+                Navigator.of(dialogContext).pop(
+                  SuKaydi(
+                    id: 'su_${DateTime.now().microsecondsSinceEpoch}',
+                    tarih: waterDate,
+                    miktarMl: amount,
+                    not: noteController.text.trim(),
+                  ),
+                );
+              },
+              child: const Text('Ekle'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    amountController.dispose();
+    noteController.dispose();
+
+    if (added != null) {
+      await _saveCareData(
+        _careData.copyWith(sular: [..._careData.sular, added]),
+      );
+    }
+  }
+
   Future<void> _showAddKiloDialog() async {
     final kgController = TextEditingController();
     DateTime weightDate = DateTime.now();
@@ -4722,6 +5785,11 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
 
     return DefaultTabController(
       length: 4,
+      initialIndex: switch (widget.initialQuickAction) {
+        PetDetailQuickAction.food || PetDetailQuickAction.water => 1,
+        PetDetailQuickAction.weight => 2,
+        _ => 0,
+      },
       child: Scaffold(
         appBar: AppBar(
           title: Row(
@@ -5051,6 +6119,56 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
               ),
             );
           }),
+        const SizedBox(height: 18),
+        const Text(
+          'Su kayıtları',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: _showAddSuDialog,
+          icon: const Icon(Icons.water_drop_outlined),
+          label: const Text('Su yenileme kaydı ekle'),
+        ),
+        const SizedBox(height: 8),
+        if (_careData.sular.isEmpty)
+          const _EmptyRecordCard(message: 'Henüz su kaydı yok.')
+        else
+          ...(_careData.sular.toList()
+                ..sort((a, b) => b.tarih.compareTo(a.tarih)))
+              .map(
+                (water) => Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.water_drop_outlined,
+                      color: theme.accentForSurface,
+                    ),
+                    title: Text(
+                      water.miktarMl == null
+                          ? 'Su yenilendi'
+                          : '${water.miktarMl!.toStringAsFixed(0)} ml su',
+                    ),
+                    subtitle: Text(
+                      '${_formatDate(water.tarih)}'
+                      '${water.not.isEmpty ? '' : ' • ${water.not}'}',
+                    ),
+                    trailing: IconButton(
+                      tooltip: 'Sil',
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        color: Colors.grey,
+                      ),
+                      onPressed: () async {
+                        final updated = _careData.sular
+                            .where((entry) => entry.id != water.id)
+                            .toList();
+                        await _saveCareData(_careData.copyWith(sular: updated));
+                      },
+                    ),
+                  ),
+                ),
+              ),
       ],
     );
   }
@@ -5448,18 +6566,59 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
 // KİLO GRAFİĞİ (GERÇEK ÖLÇÜM + HAREKETLİ ORTALAMA + AYKIRI DEĞER)
 // ---------------------------------------------------------
 
-class KiloGrafikKarti extends StatelessWidget {
+class KiloGrafikKarti extends StatefulWidget {
   final KiloAnalizSonucu analiz;
   final FurColorTheme theme;
 
   const KiloGrafikKarti({super.key, required this.analiz, required this.theme});
 
   @override
+  State<KiloGrafikKarti> createState() => _KiloGrafikKartiState();
+}
+
+class _KiloGrafikKartiState extends State<KiloGrafikKarti> {
+  int? _selectedIndex;
+
+  @override
+  void didUpdateWidget(covariant KiloGrafikKarti oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.analiz.siraliKayitlar != widget.analiz.siraliKayitlar) {
+      _selectedIndex = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final analiz = widget.analiz;
+    final theme = widget.theme;
     final accent = theme.accentForSurface;
     final maColor = theme.isLight
         ? Colors.teal.shade700
         : Colors.amber.shade800;
+    final records = analiz.siraliKayitlar;
+    final selectedIndex =
+        (_selectedIndex ?? (records.isEmpty ? 0 : records.length - 1)).clamp(
+          0,
+          records.isEmpty ? 0 : records.length - 1,
+        );
+    final selected = records.isEmpty ? null : records[selectedIndex];
+    final previous = selectedIndex > 0 ? records[selectedIndex - 1] : null;
+    final selectedDelta = selected == null || previous == null
+        ? null
+        : selected.kiloKg - previous.kiloKg;
+    final selectedPercent = previous == null || previous.kiloKg <= 0
+        ? null
+        : (selectedDelta! / previous.kiloKg) * 100;
+    final latest = records.isEmpty ? null : records.last;
+    final latestPrevious = records.length > 1
+        ? records[records.length - 2]
+        : null;
+    final latestDelta = latestPrevious == null
+        ? null
+        : latest!.kiloKg - latestPrevious.kiloKg;
+    final latestPercent = latestPrevious == null || latestPrevious.kiloKg <= 0
+        ? null
+        : (latestDelta! / latestPrevious.kiloKg) * 100;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -5484,26 +6643,84 @@ class KiloGrafikKarti extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          if (analiz.siraliKayitlar.length < 2)
+          if (latest != null)
+            Text(
+              'Son ölçüm: ${latest.kiloKg.toStringAsFixed(1)} kg',
+              style: TextStyle(
+                color: accent,
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          if (records.length < 2)
             const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
+              padding: EdgeInsets.symmetric(vertical: 12),
               child: Text(
-                'Çizgi grafik için en az 2 kilo ölçümü gerekir.',
+                'Grafik için en az 2 geçerli kilo ölçümü gerekir.',
                 style: TextStyle(color: Colors.grey, fontSize: 13),
               ),
             )
-          else ...[
+          else
             SizedBox(
               height: 170,
               width: double.infinity,
-              child: CustomPaint(
-                painter: _KiloGrafikPainter(
-                  analiz: analiz,
-                  lineColor: accent,
-                  movingAvgColor: maColor,
+              child: LayoutBuilder(
+                builder: (context, constraints) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (details) {
+                    const leftPad = 38.0;
+                    const rightPad = 14.0;
+                    final chartWidth =
+                        constraints.maxWidth - leftPad - rightPad;
+                    if (chartWidth <= 0) return;
+                    final ratio =
+                        ((details.localPosition.dx - leftPad) / chartWidth)
+                            .clamp(0.0, 1.0);
+                    setState(() {
+                      _selectedIndex = (ratio * (records.length - 1)).round();
+                    });
+                  },
+                  child: CustomPaint(
+                    painter: _KiloGrafikPainter(
+                      analiz: analiz,
+                      lineColor: accent,
+                      movingAvgColor: maColor,
+                      selectedIndex: selectedIndex,
+                    ),
+                    size: Size(constraints.maxWidth, 170),
+                  ),
                 ),
               ),
             ),
+          if (selected != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: theme.light,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                '${_formatStatisticDate(selected.tarih)} · ${selected.kiloKg.toStringAsFixed(1)} kg'
+                '${selectedDelta == null ? '' : ' · Önceki ölçüme göre ${selectedDelta >= 0 ? '+' : ''}${selectedDelta.toStringAsFixed(1)} kg${selectedPercent == null ? '' : ' (${selectedPercent >= 0 ? '+' : ''}${selectedPercent.toStringAsFixed(1)}%)'}'}',
+                style: TextStyle(
+                  color: theme.dark,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+          if (latestDelta != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Son değişim: ${latestDelta >= 0 ? '+' : ''}${latestDelta.toStringAsFixed(1)} kg'
+              '${latestPercent == null ? '' : ' (${latestPercent >= 0 ? '+' : ''}${latestPercent.toStringAsFixed(1)}%)'}',
+              style: const TextStyle(fontSize: 12.5, color: Colors.black87),
+            ),
+          ],
+          if (records.length >= 2) ...[
             const SizedBox(height: 10),
             Wrap(
               spacing: 14,
@@ -5522,7 +6739,7 @@ class KiloGrafikKarti extends StatelessWidget {
                   ),
               ],
             ),
-            if (analiz.siraliKayitlar.length < 3) ...[
+            if (records.length < 3) ...[
               const SizedBox(height: 6),
               const Text(
                 'Not: Hareketli ortalama çizgisi en az 3 ölçüm olduğunda çizilir.',
@@ -5562,9 +6779,12 @@ class _GrafikLejant extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 6),
-        Text(
-          etiket,
-          style: const TextStyle(fontSize: 11.5, color: Colors.black87),
+        Flexible(
+          child: Text(
+            etiket,
+            softWrap: true,
+            style: const TextStyle(fontSize: 11.5, color: Colors.black87),
+          ),
         ),
       ],
     );
@@ -5575,11 +6795,13 @@ class _KiloGrafikPainter extends CustomPainter {
   final KiloAnalizSonucu analiz;
   final Color lineColor;
   final Color movingAvgColor;
+  final int selectedIndex;
 
   const _KiloGrafikPainter({
     required this.analiz,
     required this.lineColor,
     required this.movingAvgColor,
+    required this.selectedIndex,
   });
 
   @override
@@ -5676,6 +6898,20 @@ class _KiloGrafikPainter extends CustomPainter {
     for (int i = 0; i < records.length; i++) {
       final pt = pointAt(i, records[i].kiloKg);
       final isOutlier = analiz.aykiriZSkorlari.containsKey(i);
+      if (i == selectedIndex) {
+        canvas.drawCircle(
+          pt,
+          8,
+          Paint()..color = lineColor.withValues(alpha: 0.18),
+        );
+        canvas.drawLine(
+          Offset(pt.dx, topPad),
+          Offset(pt.dx, topPad + chartHeight),
+          Paint()
+            ..color = lineColor.withValues(alpha: 0.35)
+            ..strokeWidth = 1,
+        );
+      }
       if (isOutlier) {
         canvas.drawCircle(pt, 7, Paint()..color = Colors.red.shade100);
         canvas.drawCircle(pt, 4.5, Paint()..color = Colors.red.shade700);
@@ -5686,9 +6922,16 @@ class _KiloGrafikPainter extends CustomPainter {
     }
 
     // İlk ve son tarih etiketleri
-    final firstLabel =
-        '${records.first.tarih.day}.${records.first.tarih.month}';
-    final lastLabel = '${records.last.tarih.day}.${records.last.tarih.month}';
+    final hasMultipleYears =
+        records.first.tarih.year != records.last.tarih.year;
+    final firstLabel = _formatStatisticDate(
+      records.first.tarih,
+      includeYear: hasMultipleYears,
+    );
+    final lastLabel = _formatStatisticDate(
+      records.last.tarih,
+      includeYear: hasMultipleYears,
+    );
     final tpFirst = TextPainter(
       text: TextSpan(
         text: firstLabel,
@@ -5726,7 +6969,11 @@ class _KiloGrafikPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _KiloGrafikPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _KiloGrafikPainter oldDelegate) =>
+      oldDelegate.analiz != analiz ||
+      oldDelegate.lineColor != lineColor ||
+      oldDelegate.movingAvgColor != movingAvgColor ||
+      oldDelegate.selectedIndex != selectedIndex;
 }
 
 // ---------------------------------------------------------
@@ -6088,7 +7335,70 @@ class CareCard extends StatelessWidget {
 // SAĞLIK
 // ---------------------------------------------------------
 
-class HealthScreen extends StatelessWidget {
+class _HealthSummaryCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String value;
+  final Color color;
+
+  const _HealthSummaryCard({
+    required this.icon,
+    required this.title,
+    required this.value,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(17),
+      border: Border.all(color: color.withValues(alpha: .12)),
+    ),
+    child: Row(
+      children: [
+        Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: .10),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, size: 20, color: color),
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Color(0xFF69746E), fontSize: 10),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: color,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class HealthScreen extends StatefulWidget {
   final Pet pet;
   final Color primaryColor;
 
@@ -6099,96 +7409,374 @@ class HealthScreen extends StatelessWidget {
   });
 
   @override
+  State<HealthScreen> createState() => _HealthScreenState();
+}
+
+class _HealthScreenState extends State<HealthScreen> {
+  HealthData _healthData = HealthData.empty();
+  PetCareData _careData = PetCareData.empty();
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHealth();
+  }
+
+  @override
+  void didUpdateWidget(covariant HealthScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pet.id != widget.pet.id ||
+        oldWidget.pet.customThemeColor != widget.pet.customThemeColor) {
+      _loadHealth();
+    }
+  }
+
+  Future<void> _loadHealth() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final health = await HealthStorageService.loadForPet(widget.pet.id);
+      final care = await PetCareStorage.loadForPet(widget.pet.id);
+      if (!mounted) return;
+      setState(() {
+        _healthData = health;
+        _careData = care;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Sağlık verileri yüklenemedi.';
+        _loading = false;
+      });
+    }
+  }
+
+  int get _completedVaccines => _healthData.vaccines
+      .where((record) => record.status == VaccineStatus.completed)
+      .length;
+
+  int get _upcomingHealthActions {
+    final today = DateTime.now();
+    final start = DateTime(today.year, today.month, today.day);
+    final end = start.add(const Duration(days: 30));
+    var count = 0;
+    for (final vaccine in _healthData.vaccines) {
+      final date =
+          vaccine.nextDueDate ??
+          (vaccine.status == VaccineStatus.completed
+              ? null
+              : vaccine.vaccineDate);
+      if (date != null &&
+          !date.isBefore(start) &&
+          date.isBefore(end.add(const Duration(days: 1)))) {
+        count++;
+      }
+    }
+    for (final examination in _healthData.examinations) {
+      final date = examination.nextAppointment;
+      if (date != null &&
+          !date.isBefore(start) &&
+          date.isBefore(end.add(const Duration(days: 1)))) {
+        count++;
+      }
+    }
+    for (final control in _careData.kontroller) {
+      final date = DateTime(
+        control.planlananTarih.year,
+        control.planlananTarih.month,
+        control.planlananTarih.day,
+      );
+      if (!date.isBefore(start) &&
+          date.isBefore(end.add(const Duration(days: 1)))) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  int get _activeMedicines => _healthData.medicines
+      .where(
+        (record) =>
+            record.status == MedicineStatus.active &&
+            (record.endDate == null ||
+                !record.endDate!.isBefore(
+                  DateTime.now().subtract(const Duration(days: 1)),
+                )),
+      )
+      .length;
+
+  String get _latestWeight {
+    final measurements = [
+      ..._healthData.measurements,
+      ..._careData.kilolar.map(
+        (record) => HealthMeasurement(
+          id: record.id,
+          petId: widget.pet.id,
+          measurementDate: record.tarih,
+          weight: record.kiloKg,
+          createdAt: record.tarih,
+          updatedAt: record.tarih,
+        ),
+      ),
+    ].where((record) => record.petId == widget.pet.id).toList();
+    measurements.sort(
+      (left, right) => right.measurementDate.compareTo(left.measurementDate),
+    );
+    if (measurements.isEmpty) return 'Kayıt yok';
+    return '${measurements.first.weight.toStringAsFixed(1)} kg';
+  }
+
+  Future<void> _openModule(HealthModule module) async {
+    if (module == HealthModule.documents) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => HealthDocumentsScreen(
+            pet: widget.pet,
+            theme: widget.pet.colorTheme,
+          ),
+        ),
+      );
+      await _loadHealth();
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => HealthModuleScreen(
+          pet: widget.pet,
+          module: module,
+          theme: widget.pet.colorTheme,
+        ),
+      ),
+    );
+    await _loadHealth();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final theme = widget.pet.colorTheme;
     return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          const Text(
-            'Sağlık',
-            style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '${pet.name} için sağlık kayıtları',
-            style: const TextStyle(color: Colors.grey),
-          ),
-          const SizedBox(height: 25),
-          HealthCard(
-            icon: '💉',
-            title: 'Aşı Takvimi',
-            subtitle: 'Kuduz aşısına 18 gün kaldı',
-            color: primaryColor,
-          ),
-          HealthCard(
-            icon: '🩺',
-            title: 'Veteriner Geçmişi',
-            subtitle: 'Son kontrol: 12 Kasım 2026',
-            color: primaryColor,
-          ),
-          HealthCard(
-            icon: '📄',
-            title: 'Sağlık Belgeleri',
-            subtitle: '3 kayıt mevcut',
-            color: primaryColor,
-          ),
-          HealthCard(
-            icon: '📅',
-            title: 'Randevular',
-            subtitle: 'Yaklaşan randevu bulunuyor',
-            color: primaryColor,
-          ),
-        ],
+      child: RefreshIndicator(
+        onRefresh: _loadHealth,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 110),
+          children: [
+            const Text(
+              'Sağlık',
+              style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '${widget.pet.name} için sağlık kayıtları',
+              style: const TextStyle(color: Colors.grey),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFEFED),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  _error!,
+                  style: const TextStyle(color: Color(0xFF9B3329)),
+                ),
+              ),
+            ],
+            const SizedBox(height: 18),
+            if (_loading)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Center(
+                  child: CircularProgressIndicator(
+                    color: theme.accentForSurface,
+                  ),
+                ),
+              )
+            else
+              GridView.count(
+                crossAxisCount: 2,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                childAspectRatio: 1.55,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  _HealthSummaryCard(
+                    icon: Icons.vaccines_outlined,
+                    title: 'Toplam aşı',
+                    value: '$_completedVaccines',
+                    color: theme.accentForSurface,
+                  ),
+                  _HealthSummaryCard(
+                    icon: Icons.event_available_outlined,
+                    title: 'Yaklaşan işlemler',
+                    value: '$_upcomingHealthActions',
+                    color: const Color(0xFFE07B39),
+                  ),
+                  _HealthSummaryCard(
+                    icon: Icons.medication_outlined,
+                    title: 'Aktif ilaç',
+                    value: '$_activeMedicines',
+                    color: const Color(0xFF318C83),
+                  ),
+                  _HealthSummaryCard(
+                    icon: Icons.monitor_weight_outlined,
+                    title: 'Son kilo',
+                    value: _latestWeight,
+                    color: const Color(0xFF6C6C9A),
+                  ),
+                ],
+              ),
+            const SizedBox(height: 24),
+            HealthCard(
+              icon: Icons.vaccines_outlined,
+              emoji: '💉',
+              title: 'Aşı Takvimi',
+              subtitle: _healthData.vaccines.isEmpty
+                  ? 'Kayıtlı aşı bulunmuyor'
+                  : '${_completedVaccines} tamamlanan · ${_healthData.vaccines.length} toplam',
+              color: theme.accentForSurface,
+              onTap: () => _openModule(HealthModule.vaccines),
+            ),
+            HealthCard(
+              icon: Icons.local_hospital_outlined,
+              emoji: '🩺',
+              title: 'Veteriner Geçmişi',
+              subtitle: _healthData.examinations.isEmpty
+                  ? 'Muayene kaydı bulunmuyor'
+                  : '${_healthData.examinations.length} muayene kaydı',
+              color: theme.accentForSurface,
+              onTap: () => _openModule(HealthModule.examinations),
+            ),
+            HealthCard(
+              icon: Icons.description_outlined,
+              emoji: '📄',
+              title: 'Sağlık Belgeleri',
+              subtitle:
+                  _healthData.diseases.isEmpty &&
+                      _healthData.examinations.isEmpty
+                  ? 'Sağlık belgesi bulunmuyor'
+                  : '${_healthData.diseases.length + _healthData.examinations.length} sağlık kaydı',
+              color: theme.accentForSurface,
+              onTap: () => _openModule(HealthModule.documents),
+            ),
+            HealthCard(
+              icon: Icons.calendar_month_outlined,
+              emoji: '📅',
+              title: 'Randevular',
+              subtitle: _upcomingHealthActions == 0
+                  ? 'Yaklaşan randevu bulunmuyor'
+                  : '$_upcomingHealthActions yaklaşan sağlık işlemi',
+              color: theme.accentForSurface,
+              onTap: () => _openModule(HealthModule.appointments),
+            ),
+            HealthCard(
+              icon: Icons.medication_outlined,
+              emoji: '💊',
+              title: 'İlaç Takibi',
+              subtitle: _healthData.medicines.isEmpty
+                  ? 'Aktif ilaç kaydı bulunmuyor'
+                  : '$_activeMedicines aktif ilaç',
+              color: theme.accentForSurface,
+              onTap: () => _openModule(HealthModule.medicines),
+            ),
+            HealthCard(
+              icon: Icons.insights_outlined,
+              emoji: '📊',
+              title: 'Kilo ve Sağlık İstatistikleri',
+              subtitle: _latestWeight == 'Kayıt yok'
+                  ? 'Kilo kaydı bulunmuyor'
+                  : 'Son kilo: $_latestWeight',
+              color: theme.accentForSurface,
+              onTap: () => _openModule(HealthModule.statistics),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
 class HealthCard extends StatelessWidget {
-  final String icon;
+  final IconData icon;
+  final String emoji;
   final String title;
   final String subtitle;
   final Color color;
+  final VoidCallback onTap;
 
   const HealthCard({
     super.key,
     required this.icon,
+    required this.emoji,
     required this.title,
     required this.subtitle,
     required this.color,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
+      child: Material(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-      ),
-      child: Row(
-        children: [
-          Text(icon, style: const TextStyle(fontSize: 28)),
-          const SizedBox(width: 15),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(18),
+          child: Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: color.withValues(alpha: .12)),
+            ),
+            child: Row(
               children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 17,
+                Container(
+                  width: 50,
+                  height: 50,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: .10),
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  child: Icon(icon, color: color, size: 25),
+                ),
+                const SizedBox(width: 15),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 17,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        subtitle,
+                        style: const TextStyle(
+                          color: Colors.grey,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 5),
-                Text(subtitle, style: const TextStyle(color: Colors.grey)),
+                Icon(Icons.arrow_forward_ios, size: 15, color: color),
               ],
             ),
           ),
-          Icon(Icons.arrow_forward_ios, size: 15, color: color),
-        ],
+        ),
       ),
     );
   }
@@ -6198,7 +7786,389 @@ class HealthCard extends StatelessWidget {
 // İSTATİSTİK
 // ---------------------------------------------------------
 
-class StatisticsScreen extends StatelessWidget {
+enum StatisticsPeriod { sevenDays, thirtyDays }
+
+extension StatisticsPeriodDetails on StatisticsPeriod {
+  int get days => this == StatisticsPeriod.sevenDays ? 7 : 30;
+  String get label =>
+      this == StatisticsPeriod.sevenDays ? 'Son 7 Gün' : 'Son 30 Gün';
+}
+
+class DailyStatisticsPoint {
+  final DateTime date;
+  final double? value;
+
+  const DailyStatisticsPoint(this.date, this.value);
+}
+
+class StatisticsPeriodSummary {
+  final DateTime start;
+  final int days;
+  final List<YemekKaydi> meals;
+  final List<SuKaydi> waters;
+  final List<KiloKaydi> weights;
+  final List<AsiKaydi> vaccines;
+  final List<KontrolKaydi> controls;
+  final List<ExaminationRecord> examinations;
+  final List<DiseaseRecord> diseases;
+  final List<MedicineRecord> medicines;
+  final List<DailyStatisticsPoint> dailyMeals;
+  final List<DailyStatisticsPoint> dailyWater;
+  final double mealTotal;
+  final double? mealDailyAverage;
+  final int mealRecordedDays;
+  final double? mealChangePercent;
+  final double waterTotal;
+  final double? waterDailyAverage;
+  final int waterRecordedDays;
+  final double? waterChangePercent;
+  final int completedVaccines;
+  final int healthRecords;
+  final int upcomingHealthActions;
+  final AsiAnalizSonucu vaccineAnalysis;
+  final BeslenmeAnalizSonucu feedingAnalysis;
+  final KiloAnalizSonucu weightAnalysis;
+  final int activeMedicines;
+
+  const StatisticsPeriodSummary({
+    required this.start,
+    required this.days,
+    required this.meals,
+    required this.waters,
+    required this.weights,
+    required this.vaccines,
+    required this.controls,
+    required this.examinations,
+    required this.diseases,
+    required this.medicines,
+    required this.dailyMeals,
+    required this.dailyWater,
+    required this.mealTotal,
+    required this.mealDailyAverage,
+    required this.mealRecordedDays,
+    required this.mealChangePercent,
+    required this.waterTotal,
+    required this.waterDailyAverage,
+    required this.waterRecordedDays,
+    required this.waterChangePercent,
+    required this.completedVaccines,
+    required this.healthRecords,
+    required this.upcomingHealthActions,
+    required this.vaccineAnalysis,
+    required this.feedingAnalysis,
+    required this.weightAnalysis,
+    required this.activeMedicines,
+  });
+}
+
+class StatisticsCalculator {
+  const StatisticsCalculator._();
+
+  static DateTime _day(DateTime date) =>
+      DateTime(date.year, date.month, date.day);
+
+  static bool _isWithin(DateTime value, DateTime start, DateTime end) =>
+      !value.isBefore(start) && !value.isAfter(end);
+
+  static double? _percentChange(double current, double previous) {
+    if (previous <= 0 || !previous.isFinite) return null;
+    return ((current - previous) / previous) * 100;
+  }
+
+  // Eski bakım kayıtlarıyla yeni sağlık modülündeki aşıları kimliğe göre birleştirir.
+  static List<AsiKaydi> vaccinesForPet({
+    required String petId,
+    required PetCareData careData,
+    required HealthData healthData,
+  }) {
+    final vaccinesById = <String, AsiKaydi>{};
+    for (var index = 0; index < careData.asilar.length; index++) {
+      final entry = careData.asilar[index];
+      final key = entry.id.isEmpty ? 'legacy-vaccine-$index' : entry.id;
+      if (entry.id.isEmpty || !healthData.deletedLegacyIds.contains(entry.id)) {
+        vaccinesById[key] = entry;
+      }
+    }
+
+    final petVaccines = healthData.vaccines
+        .where((record) => record.petId == petId)
+        .toList();
+    for (var index = 0; index < petVaccines.length; index++) {
+      final entry = petVaccines[index];
+      final completed = entry.status == VaccineStatus.completed;
+      final key = entry.id.isEmpty ? 'health-vaccine-$index' : entry.id;
+      vaccinesById[key] = AsiKaydi(
+        id: entry.id,
+        asiAdi: entry.vaccineName,
+        planlananTarih: completed
+            ? entry.vaccineDate
+            : (entry.nextDueDate ?? entry.vaccineDate),
+        yapilanTarih: completed ? entry.vaccineDate : null,
+        not: entry.notes,
+      );
+    }
+    return vaccinesById.values.toList();
+  }
+
+  static StatisticsPeriodSummary calculate({
+    required String petId,
+    required PetCareData careData,
+    required HealthData healthData,
+    required StatisticsPeriod period,
+    required DateTime now,
+  }) {
+    final today = _day(now);
+    final start = today.subtract(Duration(days: period.days - 1));
+    final previousStart = start.subtract(Duration(days: period.days));
+    final end = now;
+    final previousEnd = start;
+
+    bool current(DateTime date) => _isWithin(date, start, end);
+    bool previous(DateTime date) =>
+        !date.isBefore(previousStart) && date.isBefore(previousEnd);
+
+    final meals =
+        careData.yemekler
+            .where(
+              (entry) =>
+                  entry.miktarGram.isFinite &&
+                  entry.miktarGram > 0 &&
+                  current(entry.tarih),
+            )
+            .toList()
+          ..sort((a, b) => a.tarih.compareTo(b.tarih));
+    final previousMeals = careData.yemekler.where(
+      (entry) =>
+          entry.miktarGram.isFinite &&
+          entry.miktarGram > 0 &&
+          previous(entry.tarih),
+    );
+    final waters =
+        careData.sular
+            .where(
+              (entry) =>
+                  entry.miktarMl != null &&
+                  entry.miktarMl!.isFinite &&
+                  entry.miktarMl! > 0 &&
+                  current(entry.tarih),
+            )
+            .toList()
+          ..sort((a, b) => a.tarih.compareTo(b.tarih));
+    final previousWaters = careData.sular.where(
+      (entry) =>
+          entry.miktarMl != null &&
+          entry.miktarMl!.isFinite &&
+          entry.miktarMl! > 0 &&
+          previous(entry.tarih),
+    );
+
+    Map<DateTime, double> totalsByDay<T>(
+      Iterable<T> entries,
+      DateTime Function(T) dateOf,
+      double Function(T) amountOf,
+    ) {
+      final result = <DateTime, double>{};
+      for (final entry in entries) {
+        final date = _day(dateOf(entry));
+        result[date] = (result[date] ?? 0) + amountOf(entry);
+      }
+      return result;
+    }
+
+    final mealDaily = totalsByDay<YemekKaydi>(
+      meals,
+      (entry) => entry.tarih,
+      (entry) => entry.miktarGram,
+    );
+    final previousMealDaily = totalsByDay<YemekKaydi>(
+      previousMeals,
+      (entry) => entry.tarih,
+      (entry) => entry.miktarGram,
+    );
+    final waterDaily = totalsByDay<SuKaydi>(
+      waters,
+      (entry) => entry.tarih,
+      (entry) => entry.miktarMl!,
+    );
+    final previousWaterDaily = totalsByDay<SuKaydi>(
+      previousWaters,
+      (entry) => entry.tarih,
+      (entry) => entry.miktarMl!,
+    );
+
+    List<DailyStatisticsPoint> dailyPoints(Map<DateTime, double> totals) =>
+        List.generate(period.days, (index) {
+          final date = start.add(Duration(days: index));
+          return DailyStatisticsPoint(date, totals[date]);
+        });
+
+    final mealTotal = meals.fold<double>(
+      0,
+      (total, entry) => total + entry.miktarGram,
+    );
+    final waterTotal = waters.fold<double>(
+      0,
+      (total, entry) => total + entry.miktarMl!,
+    );
+    final mealAverage = mealDaily.isEmpty ? null : mealTotal / mealDaily.length;
+    final previousMealAverage = previousMealDaily.isEmpty
+        ? null
+        : previousMealDaily.values.reduce((a, b) => a + b) /
+              previousMealDaily.length;
+    final waterAverage = waterDaily.isEmpty
+        ? null
+        : waterTotal / waterDaily.length;
+    final previousWaterAverage = previousWaterDaily.isEmpty
+        ? null
+        : previousWaterDaily.values.reduce((a, b) => a + b) /
+              previousWaterDaily.length;
+    final validWeightsById = <String, KiloKaydi>{};
+    for (var index = 0; index < careData.kilolar.length; index++) {
+      final entry = careData.kilolar[index];
+      final key = entry.id.isEmpty ? 'legacy-weight-$index' : entry.id;
+      validWeightsById[key] = entry;
+    }
+    final petMeasurements = healthData.measurements
+        .where((record) => record.petId == petId)
+        .toList();
+    for (var index = 0; index < petMeasurements.length; index++) {
+      final entry = petMeasurements[index];
+      final key = entry.id.isEmpty ? 'health-weight-$index' : entry.id;
+      validWeightsById[key] = KiloKaydi(
+        id: entry.id,
+        tarih: entry.measurementDate,
+        kiloKg: entry.weight,
+      );
+    }
+    final weights =
+        validWeightsById.values
+            .where(
+              (entry) =>
+                  entry.kiloKg.isFinite &&
+                  entry.kiloKg > 0 &&
+                  current(entry.tarih),
+            )
+            .toList()
+          ..sort((a, b) => a.tarih.compareTo(b.tarih));
+
+    final allVaccines = vaccinesForPet(
+      petId: petId,
+      careData: careData,
+      healthData: healthData,
+    );
+    final completedVaccines = allVaccines
+        .where(
+          (entry) => entry.yapilanTarih != null && current(entry.yapilanTarih!),
+        )
+        .length;
+    final upcomingEnd = now.add(Duration(days: period.days));
+    final actionableVaccines = allVaccines
+        .where(
+          (entry) =>
+              entry.yapilanTarih == null &&
+              !entry.planlananTarih.isAfter(upcomingEnd),
+        )
+        .toList();
+    final upcomingControls = careData.kontroller
+        .where(
+          (entry) =>
+              entry.planlananTarih.isAfter(now) &&
+              !entry.planlananTarih.isAfter(upcomingEnd),
+        )
+        .length;
+    final upcomingAppointments = healthData.examinations
+        .where(
+          (entry) =>
+              entry.petId == petId &&
+              entry.nextAppointment != null &&
+              entry.nextAppointment!.isAfter(now) &&
+              !entry.nextAppointment!.isAfter(upcomingEnd),
+        )
+        .length;
+    final vaccineAnalysis = Istatistik.asiAnalizi(
+      actionableVaccines,
+      referansBugun: now,
+    );
+
+    final controls = careData.kontroller
+        .where((entry) => current(entry.planlananTarih))
+        .toList();
+    final examinations = healthData.examinations
+        .where(
+          (entry) => entry.petId == petId && current(entry.examinationDate),
+        )
+        .toList();
+    final diseases = healthData.diseases
+        .where((entry) => entry.petId == petId && current(entry.diagnosisDate))
+        .toList();
+    final medicines = healthData.medicines
+        .where((entry) => entry.petId == petId)
+        .toList();
+    final activeMedicines = medicines
+        .where(
+          (entry) =>
+              entry.status == MedicineStatus.active &&
+              !entry.startDate.isAfter(now) &&
+              (entry.endDate == null || !entry.endDate!.isBefore(today)),
+        )
+        .length;
+    final healthRecords =
+        completedVaccines +
+        controls.length +
+        examinations.length +
+        diseases.length;
+    final feedingAnalysis = Istatistik.beslenmeAnalizi(
+      meals,
+      weights,
+      referansBugun: now,
+    );
+
+    return StatisticsPeriodSummary(
+      start: start,
+      days: period.days,
+      meals: meals,
+      waters: waters,
+      weights: weights,
+      vaccines: allVaccines,
+      controls: controls,
+      examinations: examinations,
+      diseases: diseases,
+      medicines: medicines,
+      dailyMeals: dailyPoints(mealDaily),
+      dailyWater: dailyPoints(waterDaily),
+      mealTotal: mealTotal,
+      mealDailyAverage: feedingAnalysis.gunlukOrtalamaGram,
+      mealRecordedDays: feedingAnalysis.toplamGunSayisi,
+      mealChangePercent: previousMealAverage == null || mealAverage == null
+          ? null
+          : _percentChange(mealAverage, previousMealAverage),
+      waterTotal: waterTotal,
+      waterDailyAverage: waterAverage,
+      waterRecordedDays: waterDaily.length,
+      waterChangePercent: previousWaterAverage == null || waterAverage == null
+          ? null
+          : _percentChange(waterAverage, previousWaterAverage),
+      completedVaccines: completedVaccines,
+      healthRecords: healthRecords,
+      upcomingHealthActions:
+          vaccineAnalysis.yaklasanAsiSayisi +
+          upcomingControls +
+          upcomingAppointments,
+      vaccineAnalysis: vaccineAnalysis,
+      feedingAnalysis: feedingAnalysis,
+      weightAnalysis: Istatistik.kiloAnalizi(weights),
+      activeMedicines: activeMedicines,
+    );
+  }
+}
+
+String _formatStatisticDate(DateTime date, {bool includeYear = false}) {
+  final day = date.day.toString().padLeft(2, '0');
+  final month = date.month.toString().padLeft(2, '0');
+  return includeYear ? '$day.$month.${date.year}' : '$day.$month';
+}
+
+class StatisticsScreen extends StatefulWidget {
   final Pet pet;
   final Color primaryColor;
 
@@ -6209,84 +8179,605 @@ class StatisticsScreen extends StatelessWidget {
   });
 
   @override
+  State<StatisticsScreen> createState() => _StatisticsScreenState();
+}
+
+class _StatisticsScreenState extends State<StatisticsScreen> {
+  PetCareData? _careData;
+  HealthData? _healthData;
+  StatisticsPeriod _period = StatisticsPeriod.sevenDays;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCareData();
+  }
+
+  @override
+  void didUpdateWidget(covariant StatisticsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pet.id != widget.pet.id) _loadCareData();
+  }
+
+  Future<void> _loadCareData() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final care = await PetCareStorage.loadForPet(widget.pet.id);
+      final health = await HealthStorageService.loadForPet(widget.pet.id);
+      if (!mounted) return;
+      setState(() {
+        _careData = care;
+        _healthData = health;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'İstatistikler yüklenemedi: $error';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final theme = widget.pet.colorTheme;
+    final summary = _careData == null || _healthData == null
+        ? null
+        : StatisticsCalculator.calculate(
+            petId: widget.pet.id,
+            careData: _careData!,
+            healthData: _healthData!,
+            period: _period,
+            now: DateTime.now(),
+          );
+    final weightAnalysis = summary?.weightAnalysis;
+
     return SafeArea(
       child: ListView(
-        padding: const EdgeInsets.all(20),
+        key: const ValueKey('statistics-scroll-view'),
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
         children: [
           const Text(
             'İstatistikler',
-            style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+            style: TextStyle(fontSize: 27, fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 5),
           Text(
-            "${pet.name}'ın son 30 günlük verileri",
-            style: const TextStyle(color: Colors.grey),
+            "${widget.pet.name} için bakım ve sağlık analizi",
+            style: const TextStyle(color: Colors.black54),
           ),
-          const SizedBox(height: 25),
-          StatisticCard(
-            icon: '🍖',
-            title: 'Beslenme Düzeni',
-            value: '%91',
-            description: 'Beslenme rutininde düzenli bir seyir görülüyor.',
-            color: primaryColor,
+          const SizedBox(height: 16),
+          SegmentedButton<StatisticsPeriod>(
+            key: const ValueKey('statistics-period-selector'),
+            segments: StatisticsPeriod.values
+                .map(
+                  (period) =>
+                      ButtonSegment(value: period, label: Text(period.label)),
+                )
+                .toList(),
+            selected: {_period},
+            onSelectionChanged: (selection) =>
+                setState(() => _period = selection.first),
           ),
-          StatisticCard(
-            icon: '💧',
-            title: 'Su Tüketimi',
-            value: '620 ml',
-            description: 'Günlük ortalama su tüketimi.',
-            color: primaryColor,
-          ),
-          StatisticCard(
-            icon: '🏃',
-            title: 'Aktivite',
-            value: '34 dk',
-            description: 'Geçen aya göre %12 artış.',
-            color: primaryColor,
-          ),
-          StatisticCard(
-            icon: '🧼',
-            title: 'Bakım Düzeni',
-            value: '%87',
-            description: 'Bakım görevlerinin zamanında tamamlanma oranı.',
-            color: primaryColor,
-          ),
-          const SizedBox(height: 15),
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
+          const SizedBox(height: 16),
+          if (_error != null) ...[
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFEFED),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                _error!,
+                style: const TextStyle(color: Color(0xFF9B3329)),
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: _loadCareData,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Yeniden dene'),
+              ),
+            ),
+          ],
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.all(32),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (summary != null) ...[
+            _AnalizBolumKarti(
+              icon: Icons.dashboard_outlined,
+              title: 'Genel bakım özeti · ${_period.label}',
+              theme: theme,
               children: [
-                const Text(
-                  '📈 Haftalık Aktivite',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.end,
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    StatisticBar(day: 'Pzt', height: 45, color: primaryColor),
-                    StatisticBar(day: 'Sal', height: 60, color: primaryColor),
-                    StatisticBar(day: 'Çar', height: 50, color: primaryColor),
-                    StatisticBar(day: 'Per', height: 75, color: primaryColor),
-                    StatisticBar(day: 'Cum', height: 65, color: primaryColor),
-                    StatisticBar(day: 'Cmt', height: 85, color: primaryColor),
-                    StatisticBar(day: 'Paz', height: 70, color: primaryColor),
+                    _MetrikKutu(
+                      etiket: 'Mama',
+                      deger: '${summary.meals.length} kayıt',
+                      accent: theme.accentForSurface,
+                      bg: theme.light,
+                    ),
+                    _MetrikKutu(
+                      etiket: 'Su',
+                      deger: '${summary.waterTotal.toStringAsFixed(0)} ml',
+                      accent: theme.accentForSurface,
+                      bg: theme.light,
+                    ),
+                    _MetrikKutu(
+                      etiket: 'Sağlık kaydı',
+                      deger: '${summary.healthRecords}',
+                      accent: theme.accentForSurface,
+                      bg: theme.light,
+                    ),
+                    _MetrikKutu(
+                      etiket: 'Aşı kaydı',
+                      deger: '${summary.vaccines.length}',
+                      accent: theme.accentForSurface,
+                      bg: theme.light,
+                    ),
+                    _MetrikKutu(
+                      etiket: 'Yaklaşan işlem',
+                      deger: '${summary.upcomingHealthActions}',
+                      accent: theme.accentForSurface,
+                      bg: theme.light,
+                    ),
+                    _MetrikKutu(
+                      etiket: 'Aktif ilaç',
+                      deger: '${summary.activeMedicines}',
+                      accent: theme.accentForSurface,
+                      bg: theme.light,
+                    ),
+                    _MetrikKutu(
+                      etiket: 'Son kilo',
+                      deger: weightAnalysis?.veriVar == true
+                          ? '${weightAnalysis!.siraliKayitlar.last.kiloKg.toStringAsFixed(1)} kg'
+                          : '—',
+                      accent: theme.accentForSurface,
+                      bg: theme.light,
+                    ),
                   ],
                 ),
               ],
             ),
-          ),
+            const SizedBox(height: 14),
+            _AnalizBolumKarti(
+              icon: Icons.restaurant_outlined,
+              title: 'Beslenme analizi',
+              theme: theme,
+              children: [
+                if (summary.meals.isEmpty)
+                  const _YetersizVeriKutusu(
+                    mesaj: 'Bu dönemde geçerli beslenme kaydı bulunmuyor.',
+                  )
+                else ...[
+                  _StatisticsValueRow(
+                    label: 'Toplam mama tüketimi',
+                    value: '${summary.mealTotal.toStringAsFixed(0)} g',
+                  ),
+                  _StatisticsValueRow(
+                    label: 'Kayıtlı gün başına ortalama',
+                    value: '${summary.mealDailyAverage!.toStringAsFixed(1)} g',
+                  ),
+                  _StatisticsValueRow(
+                    label: 'Kayıt yapılan gün',
+                    value: '${summary.mealRecordedDays} gün',
+                  ),
+                  _StatisticsValueRow(
+                    label: 'Önceki eşdeğer döneme göre',
+                    value: _formatChange(summary.mealChangePercent),
+                  ),
+                  _DailyStatisticsChart(
+                    points: summary.dailyMeals,
+                    color: theme.accentForSurface,
+                    unit: 'g',
+                    label: 'Günlük mama (kayıt olmayan günler boş bırakılır)',
+                  ),
+                  Text(
+                    _changeMessage('Mama tüketimi', summary.mealChangePercent),
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                  if (summary.feedingAnalysis.korelasyonYorumu != null)
+                    Text(
+                      'Mama-kilo ilişkisi: ${summary.feedingAnalysis.korelasyonYorumu}',
+                      style: const TextStyle(
+                        color: Colors.black54,
+                        fontSize: 12,
+                      ),
+                    ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 14),
+            _AnalizBolumKarti(
+              icon: Icons.water_drop_outlined,
+              title: 'Su tüketimi analizi',
+              theme: theme,
+              children: [
+                if (summary.waters.isEmpty)
+                  const _YetersizVeriKutusu(
+                    mesaj: 'Bu dönemde miktarı girilmiş su kaydı bulunmuyor; ortalama gösterilemiyor.',
+                  )
+                else ...[
+                  _StatisticsValueRow(
+                    label: 'Toplam su tüketimi',
+                    value: '${summary.waterTotal.toStringAsFixed(0)} ml',
+                  ),
+                  _StatisticsValueRow(
+                    label: 'Kayıtlı gün başına ortalama',
+                    value:
+                        '${summary.waterDailyAverage!.toStringAsFixed(1)} ml',
+                  ),
+                  _StatisticsValueRow(
+                    label: 'Kayıt yapılan gün',
+                    value: '${summary.waterRecordedDays} gün',
+                  ),
+                  _StatisticsValueRow(
+                    label: 'Önceki eşdeğer döneme göre',
+                    value: _formatChange(summary.waterChangePercent),
+                  ),
+                  _DailyStatisticsChart(
+                    points: summary.dailyWater,
+                    color: Colors.blue.shade600,
+                    unit: 'ml',
+                    label: 'Günlük su (kayıt olmayan günler boş bırakılır)',
+                  ),
+                  Text(
+                    _changeMessage('Su tüketimi', summary.waterChangePercent),
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 14),
+            _AnalizBolumKarti(
+              icon: Icons.monitor_weight_outlined,
+              title: 'Kilo grafiği ve değişimi',
+              theme: theme,
+              children: [
+                if (weightAnalysis == null || !weightAnalysis.veriVar)
+                  const _YetersizVeriKutusu(
+                    mesaj: 'Bu dönemde geçerli kilo ölçümü bulunmuyor.',
+                  )
+                else
+                  KiloGrafikKarti(analiz: weightAnalysis, theme: theme),
+              ],
+            ),
+            const SizedBox(height: 14),
+            _AnalizBolumKarti(
+              icon: Icons.health_and_safety_outlined,
+              title: 'Aşı ve sağlık kayıtları',
+              theme: theme,
+              children: [
+                _StatisticsValueRow(
+                  label: 'Bu dönemde tamamlanan aşı',
+                  value: '${summary.completedVaccines}',
+                ),
+                _StatisticsValueRow(
+                  label: 'Yaklaşan aşı (önümüzdeki ${_period.days} gün)',
+                  value: '${summary.vaccineAnalysis.yaklasanAsiSayisi}',
+                ),
+                _StatisticsValueRow(
+                  label: 'Gecikmiş aşı',
+                  value: '${summary.vaccineAnalysis.gecikenAsiSayisi}',
+                ),
+                _StatisticsValueRow(
+                  label: 'Veteriner kontrolü',
+                  value:
+                      '${summary.controls.length + summary.examinations.length}',
+                ),
+                _StatisticsValueRow(
+                  label: 'Dönemdeki sağlık kayıtları',
+                  value: '${summary.healthRecords}',
+                ),
+                if (summary.vaccineAnalysis.gecikenAsiSayisi > 0)
+                  const _YetersizVeriKutusu(
+                    mesaj: 'Gecikmiş aşı kayıtları var. Uygun takvim için veteriner hekiminizle görüşün.',
+                  ),
+                if (summary.activeMedicines > 0)
+                  _StatisticsValueRow(
+                    label: 'Aktif ilaç',
+                    value: '${summary.activeMedicines}',
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            _AnalizBolumKarti(
+              icon: Icons.insights_outlined,
+              title: 'İstatistiksel analiz',
+              theme: theme,
+              children: [_WeightStatisticsSummary(analysis: weightAnalysis)],
+            ),
+            const SizedBox(height: 14),
+            const _TibbiUyariNotu(),
+          ],
         ],
       ),
     );
   }
+}
+
+String _formatChange(double? percent) {
+  if (percent == null || !percent.isFinite)
+    return 'Karşılaştırma için veri yetersiz';
+  return '${percent >= 0 ? '+' : ''}${percent.toStringAsFixed(1)}%';
+}
+
+String _changeMessage(String label, double? percent) {
+  if (percent == null || !percent.isFinite) {
+    return '$label değişimini hesaplamak için önceki eşdeğer dönemde yeterli kayıt yok.';
+  }
+  if (percent.abs() < 0.05) {
+    return '$label önceki eşdeğer döneme göre benzer düzeyde.';
+  }
+  return '$label önceki eşdeğer döneme göre ${percent > 0 ? 'arttı' : 'azaldı'}.';
+}
+
+class _StatisticsValueRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _StatisticsValueRow({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      children: [
+        Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _DailyStatisticsChart extends StatelessWidget {
+  final List<DailyStatisticsPoint> points;
+  final Color color;
+  final String unit;
+  final String label;
+
+  const _DailyStatisticsChart({
+    required this.points,
+    required this.color,
+    required this.unit,
+    required this.label,
+  });
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 10, bottom: 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 96,
+          width: double.infinity,
+          child: CustomPaint(
+            painter: _DailyStatisticsPainter(points: points, color: color),
+          ),
+        ),
+        Text(
+          'Sütun üzerindeki değerler $unit cinsindedir.',
+          style: const TextStyle(fontSize: 10.5, color: Colors.black45),
+        ),
+      ],
+    ),
+  );
+}
+
+class _DailyStatisticsPainter extends CustomPainter {
+  final List<DailyStatisticsPoint> points;
+  final Color color;
+
+  const _DailyStatisticsPainter({required this.points, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final values = points.where((point) => point.value != null).toList();
+    if (points.isEmpty || values.isEmpty) return;
+    const top = 8.0;
+    const bottom = 19.0;
+    final chartHeight = size.height - top - bottom;
+    final maxValue = values.map((point) => point.value!).reduce(math.max);
+    final denominator = maxValue <= 0 ? 1.0 : maxValue;
+    final slotWidth = size.width / points.length;
+    final barWidth = math.max(2.0, math.min(13.0, slotWidth * 0.6));
+    final paint = Paint()..color = color.withValues(alpha: 0.78);
+
+    canvas.drawLine(
+      Offset(0, top + chartHeight),
+      Offset(size.width, top + chartHeight),
+      Paint()
+        ..color = Colors.grey.shade300
+        ..strokeWidth = 1,
+    );
+    for (var index = 0; index < points.length; index++) {
+      final value = points[index].value;
+      if (value == null) continue;
+      final height = (value / denominator) * (chartHeight - 3);
+      final centerX = slotWidth * (index + 0.5);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(
+            centerX - barWidth / 2,
+            top + chartHeight - height,
+            barWidth,
+            height,
+          ),
+          const Radius.circular(3),
+        ),
+        paint,
+      );
+    }
+
+    final labelEvery = points.length > 14
+        ? 7
+        : points.length > 7
+        ? 3
+        : 1;
+    for (var index = 0; index < points.length; index += labelEvery) {
+      final date = points[index].date;
+      final text = TextPainter(
+        text: TextSpan(
+          text: '${date.day}.${date.month}',
+          style: const TextStyle(fontSize: 8, color: Colors.black54),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      text.paint(
+        canvas,
+        Offset(
+          (slotWidth * (index + 0.5) - text.width / 2).clamp(
+            0,
+            size.width - text.width,
+          ),
+          size.height - text.height,
+        ),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DailyStatisticsPainter oldDelegate) =>
+      oldDelegate.points != points || oldDelegate.color != color;
+}
+
+class _WeightStatisticsSummary extends StatelessWidget {
+  final KiloAnalizSonucu? analysis;
+
+  const _WeightStatisticsSummary({required this.analysis});
+
+  @override
+  Widget build(BuildContext context) {
+    if (analysis == null || !analysis!.veriVar) {
+      return const _YetersizVeriKutusu(
+        mesaj: 'İstatistiksel değerlendirme için kilo kaydı bulunmuyor.',
+      );
+    }
+    final result = analysis!;
+    final count = result.siraliKayitlar.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _WeightMetric(
+          label: 'Ölçüm sayısı',
+          value: '$count',
+          explanation: 'Dönem içindeki geçerli, pozitif kilo kaydı sayısı.',
+        ),
+        if (result.ortalama != null)
+          _WeightMetric(
+            label: 'Aritmetik ortalama',
+            value: '${result.ortalama!.toStringAsFixed(2)} kg',
+            explanation: 'Tüm ölçümlerin toplamının kayıt sayısına bölümü.',
+          ),
+        if (result.ortanca != null)
+          _WeightMetric(
+            label: 'Medyan',
+            value: '${result.ortanca!.toStringAsFixed(2)} kg',
+            explanation: 'Sıralı ölçümlerin ortasındaki değer.',
+          ),
+        if (result.standartSapma != null && count > 1)
+          _WeightMetric(
+            label: 'Örneklem standart sapması (n−1)',
+            value: '${result.standartSapma!.toStringAsFixed(2)} kg',
+            explanation: 'Ölçümlerin ortalama çevresindeki örneklem yayılımı.',
+          ),
+        if (result.enKucuk != null && result.enBuyuk != null)
+          _WeightMetric(
+            label: 'Minimum – maksimum',
+            value:
+                '${result.enKucuk!.toStringAsFixed(1)} – ${result.enBuyuk!.toStringAsFixed(1)} kg',
+            explanation: 'Dönemdeki en düşük ve en yüksek geçerli ölçüm.',
+          ),
+        if (count < 3)
+          const _YetersizVeriKutusu(
+            mesaj: 'Trend yorumu için en az 3 geçerli ölçüm gerekir; mevcut kayıt sayısından güçlü bir sonuç çıkarılmaz.',
+          ),
+        if (count >= 3 && result.haftalikEgim != null)
+          _WeightMetric(
+            label: 'Doğrusal trend (haftalık eğim)',
+            value:
+                '${result.haftalikEgim! >= 0 ? '+' : ''}${result.haftalikEgim!.toStringAsFixed(2)} kg/hafta',
+            explanation:
+                'Basit regresyon eğimi${result.trendYorumu == null ? '' : ' (${result.trendYorumu})'}; tanı veya sağlık değerlendirmesi değildir.',
+          ),
+        if (count >= 3 &&
+            result.haftalikEgim == null &&
+            result.trendMesaji != null)
+          _YetersizVeriKutusu(mesaj: result.trendMesaji!),
+        if (count >= 5 &&
+            result.guvenAlt != null &&
+            result.guvenUst != null) ...[
+          _StatisticsValueRow(
+            label: 'Ortalama için %95 güven aralığı',
+            value:
+                '${result.guvenAlt!.toStringAsFixed(2)} – ${result.guvenUst!.toStringAsFixed(2)} kg',
+          ),
+          const Text(
+            'Student t aralığı; bağımsız gözlemler varsayılır, küçük örneklemde belirsizlik yüksektir.',
+            style: TextStyle(fontSize: 11, color: Colors.black54),
+          ),
+        ] else
+          const Text(
+            'Güven aralığı için en az 5 geçerli ölçüm gerekir.',
+            style: TextStyle(fontSize: 11, color: Colors.black54),
+          ),
+      ],
+    );
+  }
+}
+
+class _WeightMetric extends StatelessWidget {
+  final String label;
+  final String value;
+  final String explanation;
+
+  const _WeightMetric({
+    required this.label,
+    required this.value,
+    required this.explanation,
+  });
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _StatisticsValueRow(label: label, value: value),
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: Text(
+            explanation,
+            style: const TextStyle(fontSize: 11, color: Colors.black54),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class StatisticCard extends StatelessWidget {
@@ -6381,118 +8872,6 @@ class StatisticBar extends StatelessWidget {
 }
 
 // ---------------------------------------------------------
-// MAĞAZA
-// ---------------------------------------------------------
-
-class StoreScreen extends StatelessWidget {
-  final Color primaryColor;
-
-  const StoreScreen({super.key, required this.primaryColor});
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          const Text(
-            'Patili Mağaza',
-            style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Dostunuz için seçilmiş ürünler',
-            style: TextStyle(color: Colors.grey),
-          ),
-          const SizedBox(height: 25),
-          ProductCard(
-            emoji: '🍖',
-            title: 'Doğal İçerikli Mama',
-            price: '349 TL',
-            color: primaryColor,
-          ),
-          ProductCard(
-            emoji: '🧸',
-            title: 'Geri Dönüştürülebilir Oyuncak',
-            price: '179 TL',
-            color: primaryColor,
-          ),
-          ProductCard(
-            emoji: '🧴',
-            title: 'Doğal İçerikli Şampuan',
-            price: '219 TL',
-            color: primaryColor,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class ProductCard extends StatelessWidget {
-  final String emoji;
-  final String title;
-  final String price;
-  final Color color;
-
-  const ProductCard({
-    super.key,
-    required this.emoji,
-    required this.title,
-    required this.price,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 15),
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 65,
-            height: 65,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(15),
-            ),
-            child: Center(
-              child: Text(emoji, style: const TextStyle(fontSize: 30)),
-            ),
-          ),
-          const SizedBox(width: 15),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  price,
-                  style: TextStyle(color: color, fontWeight: FontWeight.bold),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            onPressed: () {},
-            icon: Icon(Icons.add_shopping_cart, color: color),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------
 // PROFİL
 // ---------------------------------------------------------
 
@@ -6501,11 +8880,19 @@ class ProfileScreen extends StatelessWidget {
   final int activePetIndex;
   final Pet pet;
   final Color primaryColor;
+  final String userName;
+  final TextEditingController? userNameController;
+  final GlobalKey<FormFieldState<String>>? userNameFieldKey;
+  final ValueChanged<String>? onUserNameChanged;
   final VoidCallback onOpenReminders;
   final Future<void> Function(int) onSelectPet;
   final Future<void> Function(Pet) onUpdatePet;
   final VoidCallback onAddPetTap;
   final Future<void> Function(int) onOpenPetDetail;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onOpenSupport;
+  final VoidCallback onOpenPrivacy;
+  final VoidCallback onOpenAbout;
 
   const ProfileScreen({
     super.key,
@@ -6513,12 +8900,34 @@ class ProfileScreen extends StatelessWidget {
     required this.activePetIndex,
     required this.pet,
     required this.primaryColor,
+    this.userName = '',
+    this.userNameController,
+    this.userNameFieldKey,
+    this.onUserNameChanged,
     required this.onOpenReminders,
     required this.onSelectPet,
     required this.onUpdatePet,
     required this.onAddPetTap,
     required this.onOpenPetDetail,
+    required this.onOpenSettings,
+    required this.onOpenSupport,
+    required this.onOpenPrivacy,
+    required this.onOpenAbout,
   });
+
+  Future<void> _editPet(BuildContext context) async {
+    final updatedPet = await Navigator.of(context).push<Pet>(
+      MaterialPageRoute(
+        builder: (_) =>
+            AddPetScreen(initialTheme: pet.colorTheme, initialPet: pet),
+      ),
+    );
+    if (updatedPet == null) return;
+    await onUpdatePet(updatedPet);
+    if (updatedPet.galleryImagePath != pet.galleryImagePath) {
+      await PetPhotoStorage.removeManaged(pet.galleryImagePath);
+    }
+  }
 
   Future<void> _changePhoto(BuildContext context) async {
     final path = await _pickAndSavePetPhoto(context, petId: pet.id);
@@ -6547,84 +8956,79 @@ class ProfileScreen extends StatelessWidget {
     final theme = pet.colorTheme;
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (sheetContext) {
         return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Hayvanlarım',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: () {
-                        Navigator.of(sheetContext).pop();
-                        onAddPetTap();
-                      },
-                      icon: Icon(Icons.add, color: theme.accentForSurface),
-                      label: Text(
-                        'Yeni Ekle',
-                        style: TextStyle(color: theme.accentForSurface),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                ...List.generate(pets.length, (index) {
-                  final item = pets[index];
-                  final itemTheme = item.colorTheme;
-                  final isCurrent = index == activePetIndex;
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: PetAvatar(
-                      imagePath: item.galleryImagePath,
-                      emoji: item.emoji,
-                      size: 44,
-                      backgroundColor: itemTheme.light,
-                      borderColor: itemTheme.primary,
-                    ),
-                    title: Text(
-                      item.name,
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    subtitle: Text('${item.type} • ${item.furColorDisplay}'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (isCurrent)
-                          Icon(
-                            Icons.check_circle,
-                            color: itemTheme.accentForSurface,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.82,
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Hayvanlarım',
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
                           ),
-                        IconButton(
-                          icon: const Icon(Icons.open_in_new, size: 20),
-                          onPressed: () {
-                            Navigator.of(sheetContext).pop();
-                            onOpenPetDetail(index);
-                          },
                         ),
-                      ],
-                    ),
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      onSelectPet(index);
-                    },
-                  );
-                }),
-              ],
+                      ),
+                      TextButton.icon(
+                        onPressed: () {
+                          Navigator.of(sheetContext).pop();
+                          onAddPetTap();
+                        },
+                        icon: Icon(Icons.add, color: theme.accentForSurface),
+                        label: Text(
+                          'Yeni Ekle',
+                          style: TextStyle(color: theme.accentForSurface),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  ...List.generate(pets.length, (index) {
+                    final item = pets[index];
+                    final itemTheme = item.colorTheme;
+                    final isCurrent = index == activePetIndex;
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: PetAvatar(
+                        imagePath: item.galleryImagePath,
+                        emoji: item.emoji,
+                        size: 44,
+                        backgroundColor: itemTheme.light,
+                        borderColor: itemTheme.primary,
+                      ),
+                      title: Text(
+                        item.name,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: Text('${item.type} • ${item.breed}'),
+                      trailing: isCurrent
+                          ? Icon(
+                              Icons.check_circle,
+                              color: itemTheme.accentForSurface,
+                            )
+                          : null,
+                      onTap: () {
+                        Navigator.of(sheetContext).pop();
+                        onSelectPet(index);
+                      },
+                    );
+                  }),
+                ],
+              ),
             ),
           ),
         );
@@ -6635,62 +9039,54 @@ class ProfileScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = pet.colorTheme;
+    final controller = userNameController;
 
     return SafeArea(
       child: ListView(
-        padding: const EdgeInsets.all(20),
+        key: const ValueKey('profile-screen-list'),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 112),
         children: [
           const Text(
             'Profil',
             style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 25),
-          Center(
-            child: Column(
-              children: [
-                Stack(
-                  alignment: Alignment.bottomRight,
-                  children: [
-                    PetAvatar(
-                      imagePath: pet.galleryImagePath,
-                      emoji: pet.emoji,
-                      size: 92,
-                      backgroundColor: theme.light,
-                      borderColor: theme.primary,
-                    ),
-                    IconButton.filled(
-                      tooltip: 'Profil fotoğrafını değiştir',
-                      onPressed: () => _changePhoto(context),
-                      style: IconButton.styleFrom(
-                        backgroundColor: primaryColor,
-                        foregroundColor: theme.textOnPrimary,
-                        minimumSize: const Size(36, 36),
-                        padding: const EdgeInsets.all(8),
-                      ),
-                      icon: const Icon(Icons.camera_alt_outlined, size: 18),
-                    ),
-                  ],
-                ),
-                if (pet.galleryImagePath != null)
-                  TextButton.icon(
-                    onPressed: _removePhoto,
-                    icon: const Icon(Icons.delete_outline, size: 18),
-                    label: const Text('Fotoğrafı kaldır'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: Colors.red.shade700,
-                    ),
-                  ),
-              ],
-            ),
-          ),
           const SizedBox(height: 12),
-          Center(
-            child: Text(
-              pet.name,
-              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+          TextFormField(
+            key: userNameFieldKey,
+            controller: controller,
+            initialValue: controller == null ? userName : null,
+            textCapitalization: TextCapitalization.words,
+            onChanged: onUserNameChanged,
+            decoration: InputDecoration(
+              labelText: 'Adın',
+              hintText: 'Adını gir',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              suffixIcon: controller != null && controller.text.isNotEmpty
+                  ? IconButton(
+                      tooltip: 'Adı temizle',
+                      onPressed: () {
+                        controller.clear();
+                        userNameFieldKey?.currentState?.didChange('');
+                        onUserNameChanged?.call('');
+                      },
+                      icon: const Icon(Icons.clear),
+                    )
+                  : null,
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
+          _ActivePetProfileCard(
+            pet: pet,
+            theme: theme,
+            onChangePhoto: () => _changePhoto(context),
+            onRemovePhoto: _removePhoto,
+            onEdit: () => _editPet(context),
+            onDetails: () => onOpenPetDetail(activePetIndex),
+            onAddPet: onAddPetTap,
+          ),
+          const SizedBox(height: 14),
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -6735,11 +9131,25 @@ class ProfileScreen extends StatelessWidget {
             icon: Icons.settings_outlined,
             title: 'Ayarlar',
             color: primaryColor,
+            onTap: onOpenSettings,
+          ),
+          ProfileItem(
+            icon: Icons.privacy_tip_outlined,
+            title: 'Gizlilik ve Veri',
+            color: primaryColor,
+            onTap: onOpenPrivacy,
           ),
           ProfileItem(
             icon: Icons.help_outline,
             title: 'Destek',
             color: primaryColor,
+            onTap: onOpenSupport,
+          ),
+          ProfileItem(
+            icon: Icons.info_outline,
+            title: 'Hakkında',
+            color: primaryColor,
+            onTap: onOpenAbout,
           ),
         ],
       ),
@@ -6747,18 +9157,240 @@ class ProfileScreen extends StatelessWidget {
   }
 }
 
+class _ActivePetProfileCard extends StatelessWidget {
+  final Pet pet;
+  final FurColorTheme theme;
+  final VoidCallback onChangePhoto;
+  final Future<void> Function() onRemovePhoto;
+  final Future<void> Function() onEdit;
+  final Future<void> Function() onDetails;
+  final VoidCallback onAddPet;
+
+  const _ActivePetProfileCard({
+    required this.pet,
+    required this.theme,
+    required this.onChangePhoto,
+    required this.onRemovePhoto,
+    required this.onEdit,
+    required this.onDetails,
+    required this.onAddPet,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final onLight = theme.textOnLight;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: theme.light,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: theme.primary.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Stack(
+                alignment: Alignment.bottomRight,
+                children: [
+                  PetAvatar(
+                    imagePath: pet.galleryImagePath,
+                    emoji: pet.emoji,
+                    size: 76,
+                    backgroundColor: theme.light,
+                    borderColor: theme.primary,
+                  ),
+                  IconButton.filled(
+                    tooltip: 'Fotoğrafı değiştir',
+                    onPressed: onChangePhoto,
+                    style: IconButton.styleFrom(
+                      backgroundColor: theme.accentForSurface,
+                      foregroundColor: theme.textOnPrimary,
+                      minimumSize: const Size(36, 36),
+                      padding: const EdgeInsets.all(8),
+                    ),
+                    icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                  ),
+                ],
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      pet.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: onLight,
+                        fontSize: 21,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${pet.type} · ${pet.breed}',
+                      style: TextStyle(color: onLight.withValues(alpha: 0.85)),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Yaş: ${pet.age}',
+                      style: TextStyle(color: onLight.withValues(alpha: 0.85)),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        _ProfileBadge(
+                          icon: pet.isStreetPet
+                              ? Icons.location_on_outlined
+                              : Icons.home_outlined,
+                          label: pet.ownershipLabel,
+                          theme: theme,
+                        ),
+                        _ProfileBadge(
+                          icon: Icons.check_circle_outline,
+                          label: 'Aktif hayvan',
+                          theme: theme,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (pet.gender != null ||
+              pet.furColor != null ||
+              (pet.isStreetPet && pet.location != null)) ...[
+            const SizedBox(height: 12),
+            if (pet.gender != null)
+              _PetInfoLine(label: 'Cinsiyet', value: pet.gender!),
+            if (pet.furColor != null)
+              _PetInfoLine(label: 'Kürk rengi', value: pet.furColorDisplay),
+            if (pet.isStreetPet && pet.location != null)
+              _PetInfoLine(label: 'Konum', value: pet.location!),
+          ],
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: onEdit,
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Profili düzenle'),
+              ),
+              OutlinedButton.icon(
+                onPressed: onDetails,
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('Detaylar'),
+              ),
+              if (pet.galleryImagePath != null)
+                IconButton(
+                  tooltip: 'Fotoğrafı kaldır',
+                  onPressed: onRemovePhoto,
+                  color: Colors.red.shade700,
+                  icon: const Icon(Icons.delete_outline),
+                ),
+              TextButton.icon(
+                onPressed: onAddPet,
+                icon: const Icon(Icons.add),
+                label: const Text('Yeni hayvan'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProfileBadge extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final FurColorTheme theme;
+
+  const _ProfileBadge({
+    required this.icon,
+    required this.label,
+    required this.theme,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+    decoration: BoxDecoration(
+      color: theme.accentForSurface.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: theme.accentForSurface),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            label,
+            softWrap: true,
+            style: TextStyle(
+              color: theme.dark,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _PetInfoLine extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _PetInfoLine({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 82,
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 12, color: Colors.black54),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 class ProfileItem extends StatelessWidget {
   final IconData icon;
   final String title;
   final Color color;
-  final VoidCallback? onTap;
+  final VoidCallback onTap;
 
   const ProfileItem({
     super.key,
     required this.icon,
     required this.title,
     required this.color,
-    this.onTap,
+    required this.onTap,
   });
 
   @override
@@ -6771,7 +9403,7 @@ class ProfileItem extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(17),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: Theme.of(context).colorScheme.surface,
             borderRadius: BorderRadius.circular(16),
           ),
           child: Row(
@@ -6781,10 +9413,17 @@ class ProfileItem extends StatelessWidget {
               Expanded(
                 child: Text(
                   title,
-                  style: const TextStyle(fontWeight: FontWeight.w500),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w500,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
                 ),
               ),
-              const Icon(Icons.arrow_forward_ios, size: 15, color: Colors.grey),
+              Icon(
+                Icons.arrow_forward_ios,
+                size: 15,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ],
           ),
         ),

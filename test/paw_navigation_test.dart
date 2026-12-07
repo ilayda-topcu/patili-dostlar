@@ -31,6 +31,22 @@ void main() {
       ),
     );
 
+    for (final iconKey in [
+      'home-navigation-logo',
+      'street-friends-navigation-logo',
+    ]) {
+      final logo = find.byKey(ValueKey(iconKey));
+      expect(logo, findsOneWidget);
+      expect(
+        find.descendant(of: logo, matching: find.byType(Image)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: logo, matching: find.byType(ColorFiltered)),
+        findsOneWidget,
+      );
+    }
+
     final tabRects = List.generate(
       5,
       (index) => tester.getRect(find.byKey(ValueKey('paw-navigation-$index'))),

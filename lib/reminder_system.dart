@@ -6,6 +6,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
+import 'package:patili_dostlar/services/app_settings_storage.dart';
 
 enum ReminderCategory {
   vaccine,
@@ -146,8 +147,7 @@ class Reminder {
       leadMinutes: leadMinutes ?? this.leadMinutes,
       customIntervalDays: customIntervalDays ?? this.customIntervalDays,
       status: status ?? this.status,
-      notificationsEnabled:
-          notificationsEnabled ?? this.notificationsEnabled,
+      notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
       createdAt: createdAt,
     );
   }
@@ -171,21 +171,18 @@ class Reminder {
     return Reminder(
       id: json['id'] as String,
       petId: json['petId'] as String,
-      category: ReminderCategory.values[
-          (json['category'] as num?)?.toInt() ?? 6],
+      category:
+          ReminderCategory.values[(json['category'] as num?)?.toInt() ?? 6],
       title: json['title'] as String,
       description: (json['description'] as String?) ?? '',
       scheduledAt: DateTime.parse(json['scheduledAt'] as String),
-      repeat: ReminderRepeat.values[
-          (json['repeat'] as num?)?.toInt() ?? 0],
+      repeat: ReminderRepeat.values[(json['repeat'] as num?)?.toInt() ?? 0],
       leadMinutes: (json['leadMinutes'] as num?)?.toInt() ?? 60,
-      customIntervalDays:
-          (json['customIntervalDays'] as num?)?.toInt() ?? 7,
-      status: ReminderStatus.values[
-          (json['status'] as num?)?.toInt() ?? 0],
-      notificationsEnabled:
-          json['notificationsEnabled'] as bool? ?? true,
-      createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+      customIntervalDays: (json['customIntervalDays'] as num?)?.toInt() ?? 7,
+      status: ReminderStatus.values[(json['status'] as num?)?.toInt() ?? 0],
+      notificationsEnabled: json['notificationsEnabled'] as bool? ?? true,
+      createdAt:
+          DateTime.tryParse(json['createdAt'] as String? ?? '') ??
           DateTime.now(),
     );
   }
@@ -200,8 +197,9 @@ class ReminderStorage {
     if (raw == null || raw.isEmpty) return [];
     final decoded = jsonDecode(raw) as List<dynamic>;
     return decoded
-        .map((item) =>
-            Reminder.fromJson(Map<String, dynamic>.from(item as Map)))
+        .map(
+          (item) => Reminder.fromJson(Map<String, dynamic>.from(item as Map)),
+        )
         .toList();
   }
 
@@ -223,10 +221,9 @@ class ReminderNotificationService {
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
-  static const AndroidNotificationChannel _channel =
-      AndroidNotificationChannel(
+  static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
     'patili_dostlar_reminders',
-    'Patili Dostlar Hatırlatıcıları',
+    'Patİzi Hatırlatıcıları',
     description: 'Aşı, ilaç, mama ve bakım hatırlatmaları',
     importance: Importance.max,
   );
@@ -236,9 +233,11 @@ class ReminderNotificationService {
   }) async {
     tz.initializeTimeZones();
     try {
-      tz.setLocalLocation(tz.getLocation(
-        tz.local.name.isNotEmpty ? tz.local.name : 'Europe/Istanbul',
-      ));
+      tz.setLocalLocation(
+        tz.getLocation(
+          tz.local.name.isNotEmpty ? tz.local.name : 'Europe/Istanbul',
+        ),
+      );
     } catch (_) {
       tz.setLocalLocation(tz.getLocation('Europe/Istanbul'));
     }
@@ -249,8 +248,7 @@ class ReminderNotificationService {
       requestBadgePermission: false,
       requestSoundPermission: false,
     );
-    const settings =
-        InitializationSettings(android: android, iOS: ios);
+    const settings = InitializationSettings(android: android, iOS: ios);
     await _notifications.initialize(
       settings: settings,
       onDidReceiveNotificationResponse: (response) {
@@ -261,7 +259,8 @@ class ReminderNotificationService {
 
     await _notifications
         .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>()
+          AndroidFlutterLocalNotificationsPlugin
+        >()
         ?.createNotificationChannel(_channel);
 
     await rescheduleAll();
@@ -271,16 +270,18 @@ class ReminderNotificationService {
     if (!_initialized) return false;
     final android = _notifications
         .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>();
+          AndroidFlutterLocalNotificationsPlugin
+        >();
     if (android != null) {
-      final notificationGranted =
-          await android.requestNotificationsPermission();
+      final notificationGranted = await android
+          .requestNotificationsPermission();
       await android.requestExactAlarmsPermission();
       return notificationGranted ?? false;
     }
     final ios = _notifications
         .resolvePlatformSpecificImplementation<
-            IOSFlutterLocalNotificationsPlugin>();
+          IOSFlutterLocalNotificationsPlugin
+        >();
     final granted = await ios?.requestPermissions(
       alert: true,
       badge: true,
@@ -289,8 +290,10 @@ class ReminderNotificationService {
     return granted ?? false;
   }
 
-  int _baseId(String reminderId) =>
-      reminderId.codeUnits.fold(0, (value, unit) => (value * 31 + unit) & 0x7fffffff);
+  int _baseId(String reminderId) => reminderId.codeUnits.fold(
+    0,
+    (value, unit) => (value * 31 + unit) & 0x7fffffff,
+  );
 
   Future<void> cancelReminder(Reminder reminder) async {
     final base = _baseId(reminder.id);
@@ -300,20 +303,20 @@ class ReminderNotificationService {
   }
 
   NotificationDetails get _details => NotificationDetails(
-        android: AndroidNotificationDetails(
-          _channel.id,
-          _channel.name,
-          channelDescription: _channel.description,
-          importance: Importance.max,
-          priority: Priority.high,
-          category: AndroidNotificationCategory.reminder,
-        ),
-        iOS: const DarwinNotificationDetails(
-          presentAlert: true,
-          presentBadge: true,
-          presentSound: true,
-        ),
-      );
+    android: AndroidNotificationDetails(
+      _channel.id,
+      _channel.name,
+      channelDescription: _channel.description,
+      importance: Importance.max,
+      priority: Priority.high,
+      category: AndroidNotificationCategory.reminder,
+    ),
+    iOS: const DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    ),
+  );
 
   String _notificationText(Reminder reminder, String petName) {
     switch (reminder.category) {
@@ -340,13 +343,27 @@ class ReminderNotificationService {
         reminder.status != ReminderStatus.active) {
       return;
     }
+    final settings = await AppSettingsStorage.load();
+    final preferenceCategory = switch (reminder.category) {
+      ReminderCategory.vaccine => ReminderPreferenceCategory.vaccine,
+      ReminderCategory.medicine => ReminderPreferenceCategory.medicine,
+      ReminderCategory.vet => ReminderPreferenceCategory.veterinarian,
+      ReminderCategory.feeding ||
+      ReminderCategory.grooming ||
+      ReminderCategory.dental ||
+      ReminderCategory.custom => ReminderPreferenceCategory.other,
+    };
+    if (!settings.allowsReminder(preferenceCategory)) return;
 
     final base = _baseId(reminder.id);
-    final notifyAt =
-        reminder.scheduledAt.subtract(Duration(minutes: reminder.leadMinutes));
+    final notifyAt = reminder.scheduledAt.subtract(
+      Duration(minutes: reminder.leadMinutes),
+    );
     final title = '${reminder.category.label}: ${reminder.title}';
-    final body = '${_notificationText(reminder, petName)} '
-        '${reminder.description.trim()}'.trim();
+    final body =
+        '${_notificationText(reminder, petName)} '
+                '${reminder.description.trim()}'
+            .trim();
 
     if (reminder.repeat == ReminderRepeat.once) {
       if (notifyAt.isAfter(DateTime.now())) {
@@ -374,8 +391,8 @@ class ReminderNotificationService {
       final component = reminder.repeat == ReminderRepeat.daily
           ? DateTimeComponents.time
           : reminder.repeat == ReminderRepeat.weekly
-              ? DateTimeComponents.dayOfWeekAndTime
-              : DateTimeComponents.dayOfMonthAndTime;
+          ? DateTimeComponents.dayOfWeekAndTime
+          : DateTimeComponents.dayOfMonthAndTime;
       await _notifications.zonedSchedule(
         id: base,
         title: title,
@@ -500,8 +517,8 @@ class _ReminderListScreenState extends State<ReminderListScreen> {
 
   Future<void> _openForm({Reminder? reminder}) async {
     if (reminder == null) {
-      final granted =
-          await ReminderNotificationService.instance.requestPermission();
+      final granted = await ReminderNotificationService.instance
+          .requestPermission();
       if (mounted) setState(() => _permissionGranted = granted);
     }
     if (!mounted) return;
@@ -614,10 +631,10 @@ class _ReminderListScreenState extends State<ReminderListScreen> {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF9F8F5),
+      backgroundColor: const Color(0xFFFDF6F2),
       appBar: AppBar(
         title: const Text('Hatırlatıcılarım'),
-        backgroundColor: const Color(0xFFF9F8F5),
+        backgroundColor: const Color(0xFFFDF6F2),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openForm(),
@@ -638,13 +655,16 @@ class _ReminderListScreenState extends State<ReminderListScreen> {
                     decoration: BoxDecoration(
                       color: Colors.orange.shade50,
                       borderRadius: BorderRadius.circular(14),
-                      border:
-                          Border.all(color: Colors.orange.withValues(alpha: .35)),
+                      border: Border.all(
+                        color: Colors.orange.withValues(alpha: .35),
+                      ),
                     ),
                     child: const Row(
                       children: [
-                        Icon(Icons.notifications_off_outlined,
-                            color: Colors.orange),
+                        Icon(
+                          Icons.notifications_off_outlined,
+                          color: Colors.orange,
+                        ),
                         SizedBox(width: 10),
                         Expanded(
                           child: Text(
@@ -803,8 +823,10 @@ class _ReminderSection extends StatelessWidget {
                           ? FileImage(File(pet!.photoPath!))
                           : null,
                       child: pet?.photoPath == null
-                          ? Text(pet?.emoji ?? '🐾',
-                              style: const TextStyle(fontSize: 26))
+                          ? Text(
+                              pet?.emoji ?? '🐾',
+                              style: const TextStyle(fontSize: 26),
+                            )
                           : null,
                     ),
                     const SizedBox(width: 12),
@@ -886,15 +908,15 @@ class _ReminderFormScreenState extends State<ReminderFormScreen> {
   void initState() {
     super.initState();
     final initial = widget.initial;
-    _petId = initial?.petId ??
-        (widget.pets.isNotEmpty ? widget.pets.first.id : '');
+    _petId =
+        initial?.petId ?? (widget.pets.isNotEmpty ? widget.pets.first.id : '');
     _category = initial?.category ?? ReminderCategory.custom;
-    _titleController =
-        TextEditingController(text: initial?.title ?? '');
-    _descriptionController =
-        TextEditingController(text: initial?.description ?? '');
-    _scheduledAt = initial?.scheduledAt ??
-        DateTime.now().add(const Duration(hours: 1));
+    _titleController = TextEditingController(text: initial?.title ?? '');
+    _descriptionController = TextEditingController(
+      text: initial?.description ?? '',
+    );
+    _scheduledAt =
+        initial?.scheduledAt ?? DateTime.now().add(const Duration(hours: 1));
     _repeat = initial?.repeat ?? ReminderRepeat.once;
     _leadMinutes = initial?.leadMinutes ?? 60;
     _customDays = initial?.customIntervalDays ?? 7;
@@ -931,8 +953,10 @@ class _ReminderFormScreenState extends State<ReminderFormScreen> {
   Future<void> _pickTime() async {
     final time = await showTimePicker(
       context: context,
-      initialTime:
-          TimeOfDay(hour: _scheduledAt.hour, minute: _scheduledAt.minute),
+      initialTime: TimeOfDay(
+        hour: _scheduledAt.hour,
+        minute: _scheduledAt.minute,
+      ),
     );
     if (time != null) {
       setState(() {
@@ -949,9 +973,9 @@ class _ReminderFormScreenState extends State<ReminderFormScreen> {
 
   void _save() {
     if (_petId.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Lütfen bir hayvan seçin.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Lütfen bir hayvan seçin.')));
       return;
     }
     if (_titleController.text.trim().isEmpty) {
@@ -962,8 +986,7 @@ class _ReminderFormScreenState extends State<ReminderFormScreen> {
     }
     final initial = widget.initial;
     final reminder = Reminder(
-      id: initial?.id ??
-          'reminder_${DateTime.now().microsecondsSinceEpoch}',
+      id: initial?.id ?? 'reminder_${DateTime.now().microsecondsSinceEpoch}',
       petId: _petId,
       category: _category,
       title: _titleController.text.trim(),
@@ -1111,10 +1134,8 @@ class _ReminderFormScreenState extends State<ReminderFormScreen> {
               ),
               items: const [1, 2, 3, 7, 14, 30]
                   .map(
-                    (days) => DropdownMenuItem(
-                      value: days,
-                      child: Text('$days gün'),
-                    ),
+                    (days) =>
+                        DropdownMenuItem(value: days, child: Text('$days gün')),
                   )
                   .toList(),
               onChanged: (value) {
@@ -1124,9 +1145,7 @@ class _ReminderFormScreenState extends State<ReminderFormScreen> {
           ],
           const SizedBox(height: 14),
           DropdownButtonFormField<int>(
-            value: leadOptions.containsKey(_leadMinutes)
-                ? _leadMinutes
-                : 60,
+            value: leadOptions.containsKey(_leadMinutes) ? _leadMinutes : 60,
             decoration: const InputDecoration(
               labelText: 'Bildirim gönderilme zamanı',
               border: OutlineInputBorder(),
@@ -1149,8 +1168,7 @@ class _ReminderFormScreenState extends State<ReminderFormScreen> {
             value: _notificationsEnabled,
             activeColor: widget.primaryColor,
             title: const Text('Bildirimleri aç'),
-            onChanged: (value) =>
-                setState(() => _notificationsEnabled = value),
+            onChanged: (value) => setState(() => _notificationsEnabled = value),
           ),
           const SizedBox(height: 20),
           FilledButton(
@@ -1196,7 +1214,9 @@ class ReminderDetailScreen extends StatelessWidget {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Hatırlatıcı silinsin mi?'),
-        content: const Text('Bu hatırlatıcı ve bekleyen bildirimleri kaldırılır.'),
+        content: const Text(
+          'Bu hatırlatıcı ve bekleyen bildirimleri kaldırılır.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -1246,8 +1266,10 @@ class ReminderDetailScreen extends StatelessWidget {
                       ? FileImage(File(pet!.photoPath!))
                       : null,
                   child: pet?.photoPath == null
-                      ? Text(pet?.emoji ?? '🐾',
-                          style: const TextStyle(fontSize: 30))
+                      ? Text(
+                          pet?.emoji ?? '🐾',
+                          style: const TextStyle(fontSize: 30),
+                        )
                       : null,
                 ),
                 const SizedBox(width: 14),
