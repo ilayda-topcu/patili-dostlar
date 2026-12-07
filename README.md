@@ -57,8 +57,8 @@ Mevcut evcil hayvan uygulamalarının çoğu yalnızca **sahipli** hayvanlara od
 
 | Ana Sayfa | Sağlık | İstatistik |
 |:---:|:---:|:---:|
-| ![Ana Sayfa](docs/screenshots/ana-sayfa.png) | ![Sağlık](docs/screenshots/saglik.png) | ![İstatistik](docs/screenshots/istatistik.png) |
-<img width="921" height="1815" alt="Anasayfa" src="https://github.com/user-attachments/assets/8d4ece69-9b15-482d-8d96-f5b21d90a11e" />
+| ![Ana Sayfa](<img width="921" height="1815" alt="Anasayfa" src="https://github.com/user-attachments/assets/8d4ece69-9b15-482d-8d96-f5b21d90a11e" />) | ![Sağlık](docs/screenshots/saglik.png) | ![İstatistik](docs/screenshots/istatistik.png) |
+
 
 | Sokak Dostları | Hatırlatıcılar | Hayvan detayı |
 |:---:|:---:|:---:|
