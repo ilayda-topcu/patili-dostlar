@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:patili_dostlar/home_dashboard_widgets.dart';
@@ -12,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:patili_dostlar/reminder_system.dart';
 import 'package:patili_dostlar/street_friends_screen.dart';
 import 'package:patili_dostlar/models/health/health_measurement.dart';
+import 'package:patili_dostlar/models/health/health_expense_record.dart';
 import 'package:patili_dostlar/models/health/medicine_record.dart';
 import 'package:patili_dostlar/models/health/disease_record.dart';
 import 'package:patili_dostlar/models/health/examination_record.dart';
@@ -606,6 +608,7 @@ class AsiKaydi {
   final DateTime planlananTarih;
   final DateTime? yapilanTarih;
   final String not;
+  final int? reminderLeadDays;
 
   const AsiKaydi({
     required this.id,
@@ -613,6 +616,7 @@ class AsiKaydi {
     required this.planlananTarih,
     this.yapilanTarih,
     this.not = '',
+    this.reminderLeadDays,
   });
 
   factory AsiKaydi.fromJson(Map<String, dynamic> json) {
@@ -626,6 +630,12 @@ class AsiKaydi {
           ? DateTime.tryParse(json['yapilanTarih'].toString())
           : null,
       not: (json['not'] ?? '').toString(),
+      reminderLeadDays:
+          json['reminderLeadDays'] is int &&
+              (json['reminderLeadDays'] as int) >= 0 &&
+              (json['reminderLeadDays'] as int) <= 1
+          ? json['reminderLeadDays'] as int
+          : null,
     );
   }
 
@@ -636,10 +646,16 @@ class AsiKaydi {
       'planlananTarih': planlananTarih.toIso8601String(),
       'yapilanTarih': yapilanTarih?.toIso8601String(),
       'not': not,
+      'reminderLeadDays': reminderLeadDays,
     };
   }
 
-  AsiKaydi copyWith({DateTime? yapilanTarih, bool clearYapilanTarih = false}) {
+  AsiKaydi copyWith({
+    DateTime? yapilanTarih,
+    bool clearYapilanTarih = false,
+    int? reminderLeadDays,
+    bool clearReminderLeadDays = false,
+  }) {
     return AsiKaydi(
       id: id,
       asiAdi: asiAdi,
@@ -648,6 +664,9 @@ class AsiKaydi {
           ? null
           : (yapilanTarih ?? this.yapilanTarih),
       not: not,
+      reminderLeadDays: clearReminderLeadDays
+          ? null
+          : reminderLeadDays ?? this.reminderLeadDays,
     );
   }
 }
@@ -770,6 +789,11 @@ class KontrolKaydi {
   final DateTime planlananTarih;
   final String tur;
   final String not;
+  final int? reminderLeadDays;
+  final bool completed;
+  final bool hasTime;
+  final int repeatIntervalMonths;
+  final List<String> completedOccurrenceDates;
 
   const KontrolKaydi({
     required this.id,
@@ -777,9 +801,18 @@ class KontrolKaydi {
     required this.planlananTarih,
     this.tur = 'Veteriner',
     this.not = '',
+    this.reminderLeadDays,
+    this.completed = false,
+    this.hasTime = false,
+    this.repeatIntervalMonths = 0,
+    this.completedOccurrenceDates = const [],
   });
 
   factory KontrolKaydi.fromJson(Map<String, dynamic> json) {
+    final rawRepeatInterval = json['repeatIntervalMonths'];
+    final repeatInterval = rawRepeatInterval is num
+        ? rawRepeatInterval.toInt()
+        : 0;
     return KontrolKaydi(
       id: (json['id'] ?? '').toString(),
       baslik: (json['baslik'] ?? json['title'] ?? 'Kontrol').toString(),
@@ -788,6 +821,22 @@ class KontrolKaydi {
           DateTime.now(),
       tur: (json['tur'] ?? 'Veteriner').toString(),
       not: (json['not'] ?? '').toString(),
+      reminderLeadDays:
+          json['reminderLeadDays'] is int &&
+              (json['reminderLeadDays'] as int) >= 0 &&
+              (json['reminderLeadDays'] as int) <= 1
+          ? json['reminderLeadDays'] as int
+          : null,
+      completed: json['completed'] == true,
+      hasTime: json['hasTime'] == true,
+      repeatIntervalMonths: const [0, 1, 3, 12].contains(repeatInterval)
+          ? repeatInterval
+          : 0,
+      completedOccurrenceDates: json['completedOccurrenceDates'] is List
+          ? (json['completedOccurrenceDates'] as List)
+                .map((value) => value.toString())
+                .toList()
+          : const [],
     );
   }
 
@@ -797,6 +846,11 @@ class KontrolKaydi {
     'planlananTarih': planlananTarih.toIso8601String(),
     'tur': tur,
     'not': not,
+    'reminderLeadDays': reminderLeadDays,
+    'completed': completed,
+    'hasTime': hasTime,
+    'repeatIntervalMonths': repeatIntervalMonths,
+    'completedOccurrenceDates': completedOccurrenceDates,
   };
 }
 
@@ -1749,10 +1803,10 @@ class _PatiliDostlarAppState extends State<PatiliDostlarApp> {
     await ReminderNotificationService.instance.initialize(
       onTap: _openReminderFromNotification,
     );
-    final launched = await ReminderNotificationService.instance
-        .launchedReminder();
-    if (launched != null) {
-      await _openReminderFromNotification(launched.id);
+    final payload = await ReminderNotificationService.instance
+        .launchedNotificationPayload();
+    if (payload != null) {
+      await _openReminderFromNotification(payload);
     }
   }
 
@@ -1771,6 +1825,25 @@ class _PatiliDostlarAppState extends State<PatiliDostlarApp> {
 
   Future<void> _openReminderFromNotification(String? reminderId) async {
     if (reminderId == null) return;
+    if (reminderId.startsWith('health_event:')) {
+      final eventId = reminderId.substring('health_event:'.length);
+      final event = await ReminderNotificationService.instance
+          .healthEventForKey(eventId);
+      if (event == null || !mounted) return;
+      final availablePets = _petsLoaded ? pets : await PetStorage.loadPets();
+      if (!mounted) return;
+      final petIndex = availablePets.indexWhere((pet) => pet.id == event.petId);
+      setState(() {
+        if (!_petsLoaded) {
+          pets = availablePets;
+          _petsLoaded = true;
+        }
+        if (petIndex >= 0) activePetIndex = petIndex;
+        selectedIndex = 1;
+      });
+      if (petIndex >= 0) await PetStorage.saveSelectedIndex(petIndex);
+      return;
+    }
     final reminders = await ReminderStorage.load();
     Reminder? reminder;
     for (final item in reminders) {
@@ -1867,6 +1940,9 @@ class _PatiliDostlarAppState extends State<PatiliDostlarApp> {
     });
     await PetStorage.savePets(updated);
     await PetStorage.saveSelectedIndex(nextActive);
+    await ReminderNotificationService.instance.cancelHealthEventsForPet(
+      removedPet.id,
+    );
     await PetPhotoStorage.removeManaged(removedPet.galleryImagePath);
   }
 
@@ -2558,11 +2634,13 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                   .length +
               care.kontroller
                   .where(
-                    (entry) => !DateTime(
-                      entry.planlananTarih.year,
-                      entry.planlananTarih.month,
-                      entry.planlananTarih.day,
-                    ).isBefore(DateTime(now.year, now.month, now.day)),
+                    (entry) =>
+                        !entry.completed &&
+                        !DateTime(
+                          entry.planlananTarih.year,
+                          entry.planlananTarih.month,
+                          entry.planlananTarih.day,
+                        ).isBefore(DateTime(now.year, now.month, now.day)),
                   )
                   .length;
     final overdueHealth = care == null
@@ -3337,6 +3415,7 @@ class _DostlarHomeScreenState extends State<DostlarHomeScreen> {
       }
 
       for (final c in data.kontroller) {
+        if (c.completed) continue;
         final d = DateTime(
           c.planlananTarih.year,
           c.planlananTarih.month,
@@ -3583,7 +3662,7 @@ class _PetPlatformCard extends StatelessWidget {
         c.planlananTarih.month,
         c.planlananTarih.day,
       );
-      if (!d.isBefore(today)) count++;
+      if (!c.completed && !d.isBefore(today)) count++;
     }
     return count;
   }
@@ -5075,10 +5154,128 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
   }
 
   Future<void> _saveCareData(PetCareData updated) async {
+    final previous = _careData;
     setState(() {
       _careData = updated;
     });
     await PetCareStorage.saveForPet(widget.pet.id, updated);
+    await _syncLegacyHealthReminders(previous, updated);
+  }
+
+  Future<void> _syncLegacyHealthReminders(
+    PetCareData previous,
+    PetCareData updated,
+  ) async {
+    final previousVaccines = {
+      for (final item in previous.asilar) item.id: item,
+    };
+    final updatedVaccines = {for (final item in updated.asilar) item.id: item};
+    for (final prior in previous.asilar) {
+      if (!updatedVaccines.containsKey(prior.id)) {
+        await ReminderNotificationService.instance.cancelHealthEvent(
+          healthEventReminderKey(widget.pet.id, 'vaccine', prior.id),
+        );
+      }
+    }
+    for (final vaccine in updated.asilar) {
+      final prior = previousVaccines[vaccine.id];
+      if (prior != null &&
+          prior.planlananTarih == vaccine.planlananTarih &&
+          prior.yapilanTarih == vaccine.yapilanTarih &&
+          prior.asiAdi == vaccine.asiAdi &&
+          prior.reminderLeadDays == vaccine.reminderLeadDays) {
+        continue;
+      }
+      await _syncLegacyHealthReminder(
+        eventId: healthEventReminderKey(widget.pet.id, 'vaccine', vaccine.id),
+        category: ReminderCategory.vaccine,
+        title: vaccine.asiAdi,
+        eventDate: vaccine.yapilanTarih == null ? vaccine.planlananTarih : null,
+        leadDays: vaccine.reminderLeadDays,
+        completed: vaccine.yapilanTarih != null,
+      );
+    }
+
+    final previousControls = {
+      for (final item in previous.kontroller) item.id: item,
+    };
+    final updatedControls = {
+      for (final item in updated.kontroller) item.id: item,
+    };
+    for (final prior in previous.kontroller) {
+      if (!updatedControls.containsKey(prior.id)) {
+        await ReminderNotificationService.instance.cancelHealthEvent(
+          healthEventReminderKey(widget.pet.id, 'control', prior.id),
+        );
+      }
+    }
+    for (final control in updated.kontroller) {
+      final prior = previousControls[control.id];
+      if (prior != null &&
+          prior.planlananTarih == control.planlananTarih &&
+          prior.baslik == control.baslik &&
+          prior.completed == control.completed &&
+          prior.reminderLeadDays == control.reminderLeadDays &&
+          prior.hasTime == control.hasTime &&
+          prior.repeatIntervalMonths == control.repeatIntervalMonths &&
+          listEquals(
+            prior.completedOccurrenceDates,
+            control.completedOccurrenceDates,
+          )) {
+        continue;
+      }
+      await _syncLegacyHealthReminder(
+        eventId: healthEventReminderKey(widget.pet.id, 'control', control.id),
+        category: control.tur == 'Veteriner'
+            ? ReminderCategory.vet
+            : ReminderCategory.custom,
+        title: control.baslik,
+        eventDate: control.planlananTarih,
+        leadDays: control.reminderLeadDays,
+        completed: control.completed,
+        hasTime: control.hasTime,
+        repeatIntervalMonths: control.repeatIntervalMonths,
+        completedOccurrenceDates: control.completedOccurrenceDates,
+      );
+    }
+  }
+
+  Future<void> _syncLegacyHealthReminder({
+    required String eventId,
+    required ReminderCategory category,
+    required String title,
+    required DateTime? eventDate,
+    required int? leadDays,
+    required bool completed,
+    bool hasTime = false,
+    int repeatIntervalMonths = 0,
+    List<String> completedOccurrenceDates = const [],
+  }) async {
+    final result = await ReminderNotificationService.instance.syncHealthEvent(
+      eventId: eventId,
+      petId: widget.pet.id,
+      category: category,
+      title: title,
+      eventDate: eventDate,
+      leadDays: leadDays,
+      completed: completed,
+      hasTime: hasTime,
+      repeatIntervalMonths: repeatIntervalMonths,
+      completedOccurrenceDates: completedOccurrenceDates,
+    );
+    final message = switch (result) {
+      HealthEventReminderResult.permissionDenied => 'Bildirim izni kapalı. Etkinlik kaydedildi; izin verdiğinde hatırlatıcı kurabilirsin.',
+      HealthEventReminderResult.disabledBySettings =>
+        'Bildirim ayarları kapalı. Etkinlik kaydedildi.',
+      HealthEventReminderResult.pastDate =>
+        'Hatırlatma saati geçtiği için bildirim planlanamadı.',
+      HealthEventReminderResult.scheduled ||
+      HealthEventReminderResult.removed => null,
+    };
+    if (message != null && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   String _formatDate(DateTime date) {
@@ -5269,6 +5466,7 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
     final noteController = TextEditingController();
     DateTime plannedDate = DateTime.now().add(const Duration(days: 14));
     String type = 'Veteriner';
+    int? reminderLeadDays;
 
     final added = await showDialog<KontrolKaydi>(
       context: context,
@@ -5323,6 +5521,11 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
                     }
                   },
                 ),
+                ReminderLeadDaysPicker(
+                  value: reminderLeadDays,
+                  onChanged: (value) =>
+                      setDialogState(() => reminderLeadDays = value),
+                ),
                 TextField(
                   controller: noteController,
                   maxLines: 2,
@@ -5348,6 +5551,7 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
                     planlananTarih: plannedDate,
                     tur: type,
                     not: noteController.text.trim(),
+                    reminderLeadDays: reminderLeadDays,
                   ),
                 );
               },
@@ -5373,6 +5577,7 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
     final noteController = TextEditingController();
     DateTime plannedDate = DateTime.now().add(const Duration(days: 14));
     bool alreadyDone = false;
+    int? reminderLeadDays;
 
     final added = await showDialog<AsiKaydi>(
       context: context,
@@ -5429,6 +5634,11 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
                         });
                       },
                     ),
+                    ReminderLeadDaysPicker(
+                      value: reminderLeadDays,
+                      onChanged: (value) =>
+                          setDialogState(() => reminderLeadDays = value),
+                    ),
                     TextField(
                       controller: noteController,
                       decoration: const InputDecoration(
@@ -5454,6 +5664,7 @@ class _PetDetailScreenState extends State<PetDetailScreen> {
                         planlananTarih: plannedDate,
                         yapilanTarih: alreadyDone ? DateTime.now() : null,
                         not: noteController.text.trim(),
+                        reminderLeadDays: reminderLeadDays,
                       ),
                     );
                   },
@@ -7335,6 +7546,49 @@ class CareCard extends StatelessWidget {
 // SAĞLIK
 // ---------------------------------------------------------
 
+enum HealthCalendarKind { vaccine, appointment, medicine, parasite, weight, other }
+
+class HealthCalendarEntry {
+  final String id;
+  final String sourceId;
+  final String sourceType;
+  final String title;
+  final DateTime date;
+  final HealthCalendarKind kind;
+  final HealthModule module;
+  final bool completed;
+
+  const HealthCalendarEntry({
+    required this.id,
+    required this.sourceId,
+    required this.sourceType,
+    required this.title,
+    required this.date,
+    required this.kind,
+    required this.module,
+    this.completed = false,
+  });
+}
+
+String _healthCalendarDateKey(DateTime date) =>
+    '${date.year.toString().padLeft(4, '0')}-'
+    '${date.month.toString().padLeft(2, '0')}-'
+    '${date.day.toString().padLeft(2, '0')}';
+
+DateTime _addCalendarMonths(DateTime value, int monthOffset) {
+  final targetMonth = value.month - 1 + monthOffset;
+  final year = value.year + targetMonth ~/ 12;
+  final month = targetMonth % 12 + 1;
+  final lastDay = DateTime(year, month + 1, 0).day;
+  return DateTime(
+    year,
+    month,
+    value.day.clamp(1, lastDay).toInt(),
+    value.hour,
+    value.minute,
+  );
+}
+
 class _HealthSummaryCard extends StatelessWidget {
   final IconData icon;
   final String title;
@@ -7417,6 +7671,8 @@ class _HealthScreenState extends State<HealthScreen> {
   PetCareData _careData = PetCareData.empty();
   bool _loading = true;
   String? _error;
+  DateTime _calendarMonth = DateTime(DateTime.now().year, DateTime.now().month);
+  DateTime _selectedCalendarDate = DateTime.now();
 
   @override
   void initState() {
@@ -7429,6 +7685,11 @@ class _HealthScreenState extends State<HealthScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.pet.id != widget.pet.id ||
         oldWidget.pet.customThemeColor != widget.pet.customThemeColor) {
+      if (oldWidget.pet.id != widget.pet.id) {
+        final today = DateTime.now();
+        _calendarMonth = DateTime(today.year, today.month);
+        _selectedCalendarDate = DateTime(today.year, today.month, today.day);
+      }
       _loadHealth();
     }
   }
@@ -7456,47 +7717,311 @@ class _HealthScreenState extends State<HealthScreen> {
     }
   }
 
+  DateTime _dateOnly(DateTime value) =>
+      DateTime(value.year, value.month, value.day);
+
+  List<HealthCalendarEntry> _calendarEventsBetween(
+    DateTime rangeStart,
+    DateTime rangeEnd,
+  ) {
+    final start = _dateOnly(rangeStart);
+    final end = _dateOnly(rangeEnd);
+    final events = <HealthCalendarEntry>[];
+    final seen = <String>{};
+    final today = _dateOnly(DateTime.now());
+
+    void addEvent({
+      required String id,
+      required String sourceId,
+      required String sourceType,
+      required String title,
+      required DateTime date,
+      required HealthCalendarKind kind,
+      required HealthModule module,
+      bool completed = false,
+    }) {
+      final day = _dateOnly(date);
+      if (day.isBefore(start) || day.isAfter(end)) return;
+      final uniqueKey =
+          '${kind.name}:$sourceId:${_healthCalendarDateKey(day)}';
+      if (!seen.add(uniqueKey)) return;
+      events.add(
+        HealthCalendarEntry(
+          id: id,
+          sourceId: sourceId,
+          sourceType: sourceType,
+          title: title,
+          date: date,
+          kind: kind,
+          module: module,
+          completed: completed,
+        ),
+      );
+    }
+
+    for (final vaccine in _healthData.vaccines) {
+      if (vaccine.nextDueDate != null) {
+        if (!DateUtils.isSameDay(vaccine.vaccineDate, vaccine.nextDueDate)) {
+          addEvent(
+            id: 'vaccine:${vaccine.id}',
+            sourceId: vaccine.id,
+            sourceType: 'vaccine',
+            title: vaccine.vaccineName,
+            date: vaccine.vaccineDate,
+            kind: HealthCalendarKind.vaccine,
+            module: HealthModule.vaccines,
+            completed: vaccine.status == VaccineStatus.completed,
+          );
+        }
+        addEvent(
+          id: 'vaccine-due:${vaccine.id}',
+          sourceId: vaccine.id,
+          sourceType: 'vaccine_due',
+          title: '${vaccine.vaccineName} · Sonraki aşı',
+          date: vaccine.nextDueDate!,
+          kind: HealthCalendarKind.vaccine,
+          module: HealthModule.vaccines,
+          completed: vaccine.calendarEventCompleted,
+        );
+      } else {
+        addEvent(
+          id: 'vaccine:${vaccine.id}',
+          sourceId: vaccine.id,
+          sourceType: 'vaccine',
+          title: vaccine.vaccineName,
+          date: vaccine.vaccineDate,
+          kind: HealthCalendarKind.vaccine,
+          module: HealthModule.vaccines,
+          completed: vaccine.status == VaccineStatus.completed ||
+              vaccine.calendarEventCompleted,
+        );
+      }
+    }
+
+    for (final examination in _healthData.examinations) {
+      if (examination.nextAppointment != null) {
+        if (!DateUtils.isSameDay(
+          examination.examinationDate,
+          examination.nextAppointment,
+        )) {
+          addEvent(
+            id: 'examination:${examination.id}',
+            sourceId: examination.id,
+            sourceType: 'examination',
+            title: examination.examinationReason.isEmpty
+                ? 'Veteriner muayenesi'
+                : examination.examinationReason,
+            date: examination.examinationDate,
+            kind: HealthCalendarKind.appointment,
+            module: HealthModule.examinations,
+            completed: true,
+          );
+        }
+        addEvent(
+          id: 'appointment:${examination.id}',
+          sourceId: examination.id,
+          sourceType: 'appointment',
+          title: examination.examinationReason.isEmpty
+              ? 'Veteriner randevusu'
+              : examination.examinationReason,
+          date: examination.nextAppointment!,
+          kind: HealthCalendarKind.appointment,
+          module: HealthModule.appointments,
+          completed: examination.appointmentCompleted,
+        );
+      } else {
+        addEvent(
+          id: 'examination:${examination.id}',
+          sourceId: examination.id,
+          sourceType: 'examination',
+          title: examination.examinationReason.isEmpty
+              ? 'Veteriner muayenesi'
+              : examination.examinationReason,
+          date: examination.examinationDate,
+          kind: HealthCalendarKind.appointment,
+          module: HealthModule.examinations,
+          completed: true,
+        );
+      }
+    }
+
+    for (final medicine in _healthData.medicines) {
+      addEvent(
+        id: 'medicine-start:${medicine.id}',
+        sourceId: medicine.id,
+        sourceType: 'medicine',
+        title: '${medicine.medicineName} · Başlangıç',
+        date: medicine.startDate,
+        kind: HealthCalendarKind.medicine,
+        module: HealthModule.medicines,
+        completed: _dateOnly(medicine.startDate).isBefore(today),
+      );
+      if (medicine.endDate != null &&
+          !_dateOnly(medicine.endDate!).isAtSameMomentAs(
+            _dateOnly(medicine.startDate),
+          )) {
+        addEvent(
+          id: 'medicine-end:${medicine.id}',
+          sourceId: medicine.id,
+          sourceType: 'medicine',
+          title: '${medicine.medicineName} · Bitiş',
+          date: medicine.endDate!,
+          kind: HealthCalendarKind.medicine,
+          module: HealthModule.medicines,
+          completed: medicine.status == MedicineStatus.completed ||
+              _dateOnly(medicine.endDate!).isBefore(today),
+        );
+      }
+      for (final dose in medicine.doseLogs) {
+        addEvent(
+          id: 'medicine-dose:${medicine.id}:${dose.id}',
+          sourceId: medicine.id,
+          sourceType: 'medicine_dose',
+          title: medicine.medicineName,
+          date: dose.recordedAt,
+          kind: HealthCalendarKind.medicine,
+          module: HealthModule.medicines,
+          completed: true,
+        );
+      }
+    }
+
+    for (final parasite in _healthData.parasites) {
+      addEvent(
+        id: 'parasite-applied:${parasite.id}',
+        sourceId: parasite.id,
+        sourceType: 'parasite_applied',
+        title: '${parasite.productName} · Uygulandı',
+        date: parasite.appliedDate,
+        kind: HealthCalendarKind.parasite,
+        module: HealthModule.parasites,
+        completed: true,
+      );
+      if (parasite.nextDueDate != null) {
+        addEvent(
+          id: 'parasite-due:${parasite.id}',
+          sourceId: parasite.id,
+          sourceType: 'parasite_due',
+          title: '${parasite.productName} · Sonraki uygulama',
+          date: parasite.nextDueDate!,
+          kind: HealthCalendarKind.parasite,
+          module: HealthModule.parasites,
+          completed: parasite.nextDueCompleted,
+        );
+      }
+    }
+
+    for (final measurement in _healthData.measurements) {
+      addEvent(
+        id: 'weight:${measurement.id}',
+        sourceId: measurement.id,
+        sourceType: 'weight',
+        title: 'Kilo ölçümü · ${measurement.weight.toStringAsFixed(1)} kg',
+        date: measurement.measurementDate,
+        kind: HealthCalendarKind.weight,
+        module: HealthModule.statistics,
+        completed: !_dateOnly(measurement.measurementDate).isAfter(today),
+      );
+    }
+
+    for (final control in _careData.kontroller) {
+      final interval = control.repeatIntervalMonths;
+      if (interval == 0) {
+        addEvent(
+          id: 'control:${control.id}',
+          sourceId: control.id,
+          sourceType: 'control',
+          title: control.baslik,
+          date: control.planlananTarih,
+          kind: control.tur == 'Veteriner'
+              ? HealthCalendarKind.appointment
+              : HealthCalendarKind.other,
+          module: HealthModule.appointments,
+          completed: control.completed,
+        );
+        continue;
+      }
+
+      var occurrenceIndex = 0;
+      var occurrence = control.planlananTarih;
+      while (_dateOnly(occurrence).isBefore(start) && occurrenceIndex < 1200) {
+        occurrenceIndex++;
+        occurrence = _addCalendarMonths(
+          control.planlananTarih,
+          occurrenceIndex * interval,
+        );
+      }
+      while (!_dateOnly(occurrence).isAfter(end) && occurrenceIndex < 2400) {
+        final dayKey = _healthCalendarDateKey(occurrence);
+        addEvent(
+          id: 'control:${control.id}:$dayKey',
+          sourceId: control.id,
+          sourceType: 'control',
+          title: control.baslik,
+          date: occurrence,
+          kind: control.tur == 'Veteriner'
+              ? HealthCalendarKind.appointment
+              : HealthCalendarKind.other,
+          module: HealthModule.appointments,
+          completed:
+              control.completed ||
+              control.completedOccurrenceDates.contains(dayKey),
+        );
+        occurrenceIndex++;
+        occurrence = _addCalendarMonths(
+          control.planlananTarih,
+          occurrenceIndex * interval,
+        );
+      }
+    }
+
+    for (final disease in _healthData.diseases) {
+      addEvent(
+        id: 'disease:${disease.id}',
+        sourceId: disease.id,
+        sourceType: 'disease',
+        title: disease.diseaseName,
+        date: disease.diagnosisDate,
+        kind: HealthCalendarKind.other,
+        module: HealthModule.documents,
+        completed: true,
+      );
+    }
+    for (final note in _healthData.symptomLogs) {
+      addEvent(
+        id: 'note:${note.id}',
+        sourceId: note.id,
+        sourceType: 'note',
+        title: note.symptom,
+        date: note.recordedAt,
+        kind: HealthCalendarKind.other,
+        module: HealthModule.symptoms,
+        completed: true,
+      );
+    }
+
+    events.sort((left, right) {
+      final byDate = left.date.compareTo(right.date);
+      return byDate != 0 ? byDate : left.title.compareTo(right.title);
+    });
+    return events;
+  }
+
   int get _completedVaccines => _healthData.vaccines
       .where((record) => record.status == VaccineStatus.completed)
       .length;
 
   int get _upcomingHealthActions {
-    final today = DateTime.now();
-    final start = DateTime(today.year, today.month, today.day);
-    final end = start.add(const Duration(days: 30));
-    var count = 0;
-    for (final vaccine in _healthData.vaccines) {
-      final date =
-          vaccine.nextDueDate ??
-          (vaccine.status == VaccineStatus.completed
-              ? null
-              : vaccine.vaccineDate);
-      if (date != null &&
-          !date.isBefore(start) &&
-          date.isBefore(end.add(const Duration(days: 1)))) {
-        count++;
-      }
-    }
-    for (final examination in _healthData.examinations) {
-      final date = examination.nextAppointment;
-      if (date != null &&
-          !date.isBefore(start) &&
-          date.isBefore(end.add(const Duration(days: 1)))) {
-        count++;
-      }
-    }
-    for (final control in _careData.kontroller) {
-      final date = DateTime(
-        control.planlananTarih.year,
-        control.planlananTarih.month,
-        control.planlananTarih.day,
-      );
-      if (!date.isBefore(start) &&
-          date.isBefore(end.add(const Duration(days: 1)))) {
-        count++;
-      }
-    }
-    return count;
+    final today = _dateOnly(DateTime.now());
+    final end = today.add(const Duration(days: 30));
+    return _calendarEventsBetween(today, end)
+        .where(
+          (event) =>
+              !event.completed &&
+              !_dateOnly(event.date).isBefore(today) &&
+              !_dateOnly(event.date).isAfter(end),
+        )
+        .length;
   }
 
   int get _activeMedicines => _healthData.medicines
@@ -7531,7 +8056,1065 @@ class _HealthScreenState extends State<HealthScreen> {
     return '${measurements.first.weight.toStringAsFixed(1)} kg';
   }
 
-  Future<void> _openModule(HealthModule module) async {
+  List<HealthCalendarEntry> get _visibleCalendarEvents {
+    final firstOfMonth = DateTime(_calendarMonth.year, _calendarMonth.month);
+    final leadingDays = (firstOfMonth.weekday + 6) % 7;
+    final firstVisibleDay = firstOfMonth.subtract(Duration(days: leadingDays));
+    return _calendarEventsBetween(
+      firstVisibleDay,
+      firstVisibleDay.add(const Duration(days: 41)),
+    );
+  }
+
+  List<HealthCalendarEntry> get _selectedDayCalendarEvents =>
+      _visibleCalendarEvents
+          .where((event) => DateUtils.isSameDay(event.date, _selectedCalendarDate))
+          .toList();
+
+  Color _calendarKindColor(HealthCalendarKind kind, FurColorTheme theme) {
+    final colors = Theme.of(context).colorScheme;
+    return switch (kind) {
+      HealthCalendarKind.vaccine => theme.accentForSurface,
+      HealthCalendarKind.appointment => colors.secondary,
+      HealthCalendarKind.medicine => colors.tertiary,
+      HealthCalendarKind.parasite => colors.error,
+      HealthCalendarKind.weight => theme.dark,
+      HealthCalendarKind.other => colors.outline,
+    };
+  }
+
+  String _calendarMonthLabel(DateTime month) {
+    const months = [
+      'Ocak',
+      'Şubat',
+      'Mart',
+      'Nisan',
+      'Mayıs',
+      'Haziran',
+      'Temmuz',
+      'Ağustos',
+      'Eylül',
+      'Ekim',
+      'Kasım',
+      'Aralık',
+    ];
+    return '${months[month.month - 1]} ${month.year}';
+  }
+
+  String _calendarDateLabel(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}.'
+      '${date.month.toString().padLeft(2, '0')}.${date.year}';
+
+  Widget _buildHealthCalendar(FurColorTheme theme) {
+    const weekdays = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+    final firstOfMonth = DateTime(_calendarMonth.year, _calendarMonth.month);
+    final gridStart = firstOfMonth.subtract(
+      Duration(days: (firstOfMonth.weekday + 6) % 7),
+    );
+    final events = _visibleCalendarEvents;
+    final today = DateTime.now();
+    final selectedEvents = _selectedDayCalendarEvents;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: theme.primary.withValues(alpha: .14)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Sağlık Takvimi',
+                  style: TextStyle(
+                    color: theme.dark,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Etkinlik ekle',
+                onPressed: () => _editCalendarControl(
+                  initialDate: _selectedCalendarDate,
+                ),
+                icon: Icon(Icons.add_circle_outline, color: theme.primary),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Önceki ay',
+                onPressed: () => setState(() {
+                  _calendarMonth = DateTime(
+                    _calendarMonth.year,
+                    _calendarMonth.month - 1,
+                  );
+                  _selectedCalendarDate = DateTime(
+                    _calendarMonth.year,
+                    _calendarMonth.month,
+                    math.min(_selectedCalendarDate.day, 28),
+                  );
+                }),
+                icon: const Icon(Icons.chevron_left),
+              ),
+              Expanded(
+                child: Text(
+                  _calendarMonthLabel(_calendarMonth),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Sonraki ay',
+                onPressed: () => setState(() {
+                  _calendarMonth = DateTime(
+                    _calendarMonth.year,
+                    _calendarMonth.month + 1,
+                  );
+                  _selectedCalendarDate = DateTime(
+                    _calendarMonth.year,
+                    _calendarMonth.month,
+                    math.min(_selectedCalendarDate.day, 28),
+                  );
+                }),
+                icon: const Icon(Icons.chevron_right),
+              ),
+              TextButton(
+                onPressed: () {
+                  final date = DateTime.now();
+                  setState(() {
+                    _calendarMonth = DateTime(date.year, date.month);
+                    _selectedCalendarDate = _dateOnly(date);
+                  });
+                },
+                child: const Text('Bugün'),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              for (final weekday in weekdays)
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      weekday,
+                      style: TextStyle(
+                        color: theme.dark.withValues(alpha: .7),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: 42,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 7,
+              childAspectRatio: .86,
+            ),
+            itemBuilder: (context, index) {
+              final date = gridStart.add(Duration(days: index));
+              final isCurrentMonth = date.month == _calendarMonth.month;
+              final isSelected = DateUtils.isSameDay(
+                date,
+                _selectedCalendarDate,
+              );
+              final isToday = DateUtils.isSameDay(date, today);
+              final kinds = events
+                  .where((event) => DateUtils.isSameDay(event.date, date))
+                  .map((event) => event.kind)
+                  .toSet()
+                  .take(3);
+
+              return InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => setState(() => _selectedCalendarDate = date),
+                child: Container(
+                  margin: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? theme.primary.withValues(alpha: .14)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                    border: isToday
+                        ? Border.all(color: theme.primary, width: 1.2)
+                        : null,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '${date.day}',
+                        style: TextStyle(
+                          color: isCurrentMonth
+                              ? theme.dark
+                              : theme.dark.withValues(alpha: .35),
+                          fontSize: 12,
+                          fontWeight: isSelected || isToday
+                              ? FontWeight.w800
+                              : FontWeight.normal,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Wrap(
+                        spacing: 2,
+                        children: [
+                          for (final kind in kinds)
+                            Container(
+                              width: 5,
+                              height: 5,
+                              decoration: BoxDecoration(
+                                color: _calendarKindColor(kind, theme),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            children: [
+              for (final item in [
+                (HealthCalendarKind.vaccine, 'Aşı'),
+                (HealthCalendarKind.appointment, 'Veteriner'),
+                (HealthCalendarKind.medicine, 'İlaç'),
+                (HealthCalendarKind.parasite, 'Parazit'),
+                (HealthCalendarKind.weight, 'Kilo'),
+                (HealthCalendarKind.other, 'Diğer'),
+              ])
+                _calendarLegendItem(item.$2, _calendarKindColor(item.$1, theme)),
+            ],
+          ),
+          const Divider(height: 22),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _calendarDateLabel(_selectedCalendarDate),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => _editCalendarControl(
+                  initialDate: _selectedCalendarDate,
+                ),
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Etkinlik ekle'),
+              ),
+            ],
+          ),
+          if (selectedEvents.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 10),
+              child: Text(
+                'Bu gün için kayıtlı etkinlik yok.',
+                style: TextStyle(color: Colors.grey),
+              ),
+            )
+          else
+            for (final event in selectedEvents)
+              _buildCalendarEventTile(event, theme),
+        ],
+      ),
+    );
+  }
+
+  Widget _calendarLegendItem(String label, Color color) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      ),
+      const SizedBox(width: 4),
+      Text(label, style: const TextStyle(fontSize: 10)),
+    ],
+  );
+
+  Widget _buildCalendarEventTile(
+    HealthCalendarEntry event,
+    FurColorTheme theme,
+  ) {
+    final hasTime = event.date.hour != 0 || event.date.minute != 0;
+    final timeLabel = hasTime
+        ? ' · ${event.date.hour.toString().padLeft(2, '0')}:'
+              '${event.date.minute.toString().padLeft(2, '0')}'
+        : '';
+    return InkWell(
+      onTap: () => _editCalendarEntry(event),
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(
+          children: [
+            Container(
+              width: 9,
+              height: 9,
+              decoration: BoxDecoration(
+                color: _calendarKindColor(event.kind, theme),
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    event.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      decoration: event.completed
+                          ? TextDecoration.lineThrough
+                          : null,
+                    ),
+                  ),
+                  Text(
+                    '${event.completed ? 'Yapıldı' : _calendarKindLabel(event.kind)}$timeLabel',
+                    style: const TextStyle(
+                      color: Colors.grey,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            PopupMenuButton<String>(
+              tooltip: 'Etkinlik işlemleri',
+              onSelected: (action) => _handleCalendarAction(event, action),
+              itemBuilder: (context) => [
+                if (_canEditCalendarEntry(event))
+                  const PopupMenuItem(value: 'edit', child: Text('Düzenle')),
+                if (!event.completed && _canDeferCalendarEntry(event))
+                  const PopupMenuItem(
+                    value: 'defer',
+                    child: Text('1 gün ertele'),
+                  ),
+                if (!event.completed && _canCompleteCalendarEntry(event))
+                  const PopupMenuItem(value: 'done', child: Text('Yapıldı')),
+                const PopupMenuItem(value: 'delete', child: Text('Sil')),
+              ],
+              child: const Padding(
+                padding: EdgeInsets.all(8),
+                child: Icon(Icons.more_vert, size: 20),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _calendarKindLabel(HealthCalendarKind kind) => switch (kind) {
+    HealthCalendarKind.vaccine => 'Aşı',
+    HealthCalendarKind.appointment => 'Veteriner / randevu',
+    HealthCalendarKind.medicine => 'İlaç',
+    HealthCalendarKind.parasite => 'Parazit',
+    HealthCalendarKind.weight => 'Kilo ölçümü',
+    HealthCalendarKind.other => 'Diğer',
+  };
+
+  bool _canEditCalendarEntry(HealthCalendarEntry event) =>
+      event.sourceType != 'disease';
+
+  bool _canDeferCalendarEntry(HealthCalendarEntry event) =>
+      const {
+        'vaccine_due',
+        'appointment',
+        'parasite_due',
+        'control',
+      }.contains(event.sourceType);
+
+  bool _canCompleteCalendarEntry(HealthCalendarEntry event) =>
+      const {
+        'vaccine_due',
+        'appointment',
+        'parasite_due',
+        'control',
+      }.contains(event.sourceType);
+
+  Future<void> _editCalendarEntry(HealthCalendarEntry event) async {
+    if (event.sourceType == 'disease') return;
+    if (event.sourceType == 'control') {
+      for (final control in _careData.kontroller) {
+        if (control.id == event.sourceId) {
+          await _editCalendarControl(existing: control);
+          return;
+        }
+      }
+      return;
+    }
+    await _openModule(event.module, editRecordId: event.sourceId);
+  }
+
+  Future<void> _editCalendarControl({
+    KontrolKaydi? existing,
+    DateTime? initialDate,
+  }) async {
+    final titleController = TextEditingController(
+      text: existing?.baslik ?? '',
+    );
+    final noteController = TextEditingController(text: existing?.not ?? '');
+    var date = existing?.planlananTarih ?? initialDate ?? _selectedCalendarDate;
+    var hasTime = existing?.hasTime ?? false;
+    var selectedTime = hasTime
+        ? TimeOfDay.fromDateTime(date)
+        : const TimeOfDay(hour: 9, minute: 0);
+    var reminderLeadDays = existing?.reminderLeadDays;
+    var eventType = existing?.tur ?? 'Diğer';
+    var repeatIntervalMonths = existing?.repeatIntervalMonths ?? 0;
+    if (!const ['Veteriner', 'Bakım', 'Kontrol', 'Diğer'].contains(eventType)) {
+      eventType = 'Diğer';
+    }
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(existing == null ? 'Etkinlik ekle' : 'Etkinliği düzenle'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleController,
+                  decoration: const InputDecoration(labelText: 'Başlık'),
+                  textCapitalization: TextCapitalization.sentences,
+                ),
+                DropdownButtonFormField<String>(
+                  initialValue: eventType,
+                  decoration: const InputDecoration(labelText: 'Tür'),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'Veteriner',
+                      child: Text('Veteriner / randevu'),
+                    ),
+                    DropdownMenuItem(value: 'Bakım', child: Text('Bakım')),
+                    DropdownMenuItem(value: 'Kontrol', child: Text('Kontrol')),
+                    DropdownMenuItem(value: 'Diğer', child: Text('Diğer')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setDialogState(() => eventType = value);
+                    }
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Tarih'),
+                  subtitle: Text(_calendarDateLabel(date)),
+                  trailing: const Icon(Icons.calendar_month),
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: date,
+                      firstDate: DateTime(1990),
+                      lastDate: DateTime(2040),
+                    );
+                    if (picked != null) {
+                      setDialogState(
+                        () => date = DateTime(
+                          picked.year,
+                          picked.month,
+                          picked.day,
+                          hasTime ? selectedTime.hour : 0,
+                          hasTime ? selectedTime.minute : 0,
+                        ),
+                      );
+                    }
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Saat ekle'),
+                  value: hasTime,
+                  onChanged: (value) => setDialogState(() {
+                    hasTime = value;
+                    if (value) {
+                      selectedTime = TimeOfDay.fromDateTime(date);
+                      if (selectedTime.hour == 0 &&
+                          selectedTime.minute == 0) {
+                        selectedTime = const TimeOfDay(hour: 9, minute: 0);
+                      }
+                    }
+                  }),
+                ),
+                if (hasTime)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Saat'),
+                    subtitle: Text(selectedTime.format(context)),
+                    trailing: const Icon(Icons.access_time),
+                    onTap: () async {
+                      final picked = await showTimePicker(
+                        context: context,
+                        initialTime: selectedTime,
+                      );
+                      if (picked != null) {
+                        setDialogState(() {
+                          selectedTime = picked;
+                          date = DateTime(
+                            date.year,
+                            date.month,
+                            date.day,
+                            picked.hour,
+                            picked.minute,
+                          );
+                        });
+                      }
+                    },
+                  ),
+                ReminderLeadDaysPicker(
+                  value: reminderLeadDays,
+                  onChanged: (value) =>
+                      setDialogState(() => reminderLeadDays = value),
+                ),
+                DropdownButtonFormField<int>(
+                  initialValue: repeatIntervalMonths,
+                  decoration: const InputDecoration(labelText: 'Tekrar'),
+                  items: const [
+                    DropdownMenuItem(value: 0, child: Text('Yok')),
+                    DropdownMenuItem(value: 1, child: Text('Aylık')),
+                    DropdownMenuItem(value: 3, child: Text('3 ayda bir')),
+                    DropdownMenuItem(value: 12, child: Text('Yıllık')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setDialogState(() => repeatIntervalMonths = value);
+                    }
+                  },
+                ),
+                TextField(
+                  controller: noteController,
+                  maxLines: 3,
+                  decoration: const InputDecoration(labelText: 'Not'),
+                  textCapitalization: TextCapitalization.sentences,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('İptal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Kaydet'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) {
+      titleController.dispose();
+      noteController.dispose();
+      return;
+    }
+    final title = titleController.text.trim();
+    final note = noteController.text.trim();
+    titleController.dispose();
+    noteController.dispose();
+    if (title.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Etkinlik başlığı boş bırakılamaz.')),
+      );
+      return;
+    }
+
+    final updatedDate = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      hasTime ? selectedTime.hour : 0,
+      hasTime ? selectedTime.minute : 0,
+    );
+    final updated = KontrolKaydi(
+      id: existing?.id ?? 'health_event_${DateTime.now().microsecondsSinceEpoch}',
+      baslik: title,
+      planlananTarih: updatedDate,
+      tur: eventType,
+      not: note,
+      reminderLeadDays: reminderLeadDays,
+      completed: existing != null &&
+          existing.repeatIntervalMonths == 0 &&
+          existing.completed &&
+          DateUtils.isSameDay(existing.planlananTarih, updatedDate),
+      hasTime: hasTime,
+      repeatIntervalMonths: repeatIntervalMonths,
+      completedOccurrenceDates:
+          existing?.completedOccurrenceDates ?? const [],
+    );
+    final controls = [
+      for (final control in _careData.kontroller)
+        if (control.id != updated.id) control,
+      updated,
+    ];
+    await _saveCalendarControl(updated, controls);
+  }
+
+  Future<void> _saveCalendarControl(
+    KontrolKaydi control,
+    List<KontrolKaydi> controls,
+  ) async {
+    final updatedCare = _careData.copyWith(kontroller: controls);
+    await PetCareStorage.saveForPet(widget.pet.id, updatedCare);
+    if (!mounted) return;
+    setState(() => _careData = updatedCare);
+    final result = await ReminderNotificationService.instance.syncHealthEvent(
+      eventId: healthEventReminderKey(
+        widget.pet.id,
+        'control',
+        control.id,
+      ),
+      petId: widget.pet.id,
+      category: control.tur == 'Veteriner'
+          ? ReminderCategory.vet
+          : ReminderCategory.custom,
+      title: control.baslik,
+      eventDate: control.planlananTarih,
+      leadDays: control.reminderLeadDays,
+      completed: control.repeatIntervalMonths == 0 && control.completed,
+      hasTime: control.hasTime,
+      repeatIntervalMonths: control.repeatIntervalMonths,
+      completedOccurrenceDates: control.completedOccurrenceDates,
+    );
+    _showCalendarReminderFeedback(result);
+  }
+
+  void _showCalendarReminderFeedback(HealthEventReminderResult result) {
+    final message = switch (result) {
+      HealthEventReminderResult.permissionDenied =>
+        'Bildirim izni kapalı. Etkinlik kaydedildi; izin verdiğinde hatırlatıcı kurabilirsin.',
+      HealthEventReminderResult.disabledBySettings =>
+        'Bildirim ayarları kapalı. Etkinlik kaydedildi.',
+      HealthEventReminderResult.pastDate =>
+        'Hatırlatma saati geçtiği için bildirim planlanamadı.',
+      HealthEventReminderResult.scheduled ||
+      HealthEventReminderResult.removed => null,
+    };
+    if (message != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    }
+  }
+
+  Future<void> _handleCalendarAction(
+    HealthCalendarEntry event,
+    String action,
+  ) async {
+    switch (action) {
+      case 'edit':
+        await _editCalendarEntry(event);
+      case 'defer':
+        await _deferCalendarEntry(event);
+      case 'done':
+        await _completeCalendarEntry(event);
+      case 'delete':
+        await _confirmDeleteCalendarEntry(event);
+    }
+  }
+
+  DateTime _shiftCalendarDate(DateTime value, int days) => DateTime(
+    value.year,
+    value.month,
+    value.day + days,
+    value.hour,
+    value.minute,
+  );
+
+  Future<void> _deferCalendarEntry(HealthCalendarEntry event) async {
+    final deferredDate = _shiftCalendarDate(event.date, 1);
+    switch (event.sourceType) {
+      case 'vaccine_due':
+        for (final record in _healthData.vaccines) {
+          if (record.id != event.sourceId) continue;
+          final updated = record.copyWith(
+            nextDueDate: deferredDate,
+            calendarEventCompleted: false,
+            updatedAt: DateTime.now(),
+          );
+          await HealthStorageService.updateVaccine(widget.pet.id, updated);
+          await _syncCalendarHealthReminder(
+            eventId: healthEventReminderKey(
+              widget.pet.id,
+              'vaccine',
+              record.id,
+            ),
+            category: ReminderCategory.vaccine,
+            title: record.vaccineName,
+            eventDate: deferredDate,
+            leadDays: record.reminderLeadDays,
+          );
+          break;
+        }
+      case 'appointment':
+        for (final record in _healthData.examinations) {
+          if (record.id != event.sourceId) continue;
+          final updated = record.copyWith(
+            nextAppointment: deferredDate,
+            appointmentCompleted: false,
+            updatedAt: DateTime.now(),
+          );
+          await HealthStorageService.updateExamination(widget.pet.id, updated);
+          await _syncCalendarHealthReminder(
+            eventId: healthEventReminderKey(
+              widget.pet.id,
+              'appointment',
+              record.id,
+            ),
+            category: ReminderCategory.vet,
+            title: event.title,
+            eventDate: deferredDate,
+            leadDays: record.reminderLeadDays,
+          );
+          break;
+        }
+      case 'parasite_due':
+        for (final record in _healthData.parasites) {
+          if (record.id != event.sourceId) continue;
+          final updated = record.copyWith(
+            nextDueDate: deferredDate,
+            nextDueCompleted: false,
+            updatedAt: DateTime.now(),
+          );
+          await HealthStorageService.updateParasite(widget.pet.id, updated);
+          await _syncCalendarHealthReminder(
+            eventId: healthEventReminderKey(
+              widget.pet.id,
+              'parasite',
+              record.id,
+            ),
+            category: ReminderCategory.custom,
+            title: record.productName,
+            eventDate: deferredDate,
+            leadDays: record.reminderLeadDays,
+          );
+          break;
+        }
+      case 'control':
+        for (final control in _careData.kontroller) {
+          if (control.id != event.sourceId) continue;
+          final updated = KontrolKaydi(
+            id: control.id,
+            baslik: control.baslik,
+            planlananTarih: _shiftCalendarDate(control.planlananTarih, 1),
+            tur: control.tur,
+            not: control.not,
+            reminderLeadDays: control.reminderLeadDays,
+            completed: false,
+            hasTime: control.hasTime,
+            repeatIntervalMonths: control.repeatIntervalMonths,
+            completedOccurrenceDates: control.completedOccurrenceDates,
+          );
+          await _saveCalendarControl(
+            updated,
+            _careData.kontroller
+                .map((item) => item.id == control.id ? updated : item)
+                .toList(),
+          );
+          break;
+        }
+    }
+    await _loadHealth();
+  }
+
+  Future<void> _syncCalendarHealthReminder({
+    required String eventId,
+    required ReminderCategory category,
+    required String title,
+    required DateTime eventDate,
+    required int? leadDays,
+  }) async {
+    final result = await ReminderNotificationService.instance.syncHealthEvent(
+      eventId: eventId,
+      petId: widget.pet.id,
+      category: category,
+      title: title,
+      eventDate: eventDate,
+      leadDays: leadDays,
+      completed: false,
+    );
+    _showCalendarReminderFeedback(result);
+  }
+
+  Future<void> _completeCalendarEntry(HealthCalendarEntry event) async {
+    switch (event.sourceType) {
+      case 'vaccine_due':
+        for (final record in _healthData.vaccines) {
+          if (record.id != event.sourceId) continue;
+          final completed = record.copyWith(
+            calendarEventCompleted: true,
+            updatedAt: DateTime.now(),
+          );
+          await HealthStorageService.updateVaccine(widget.pet.id, completed);
+          AsiKaydi? legacy;
+          for (final item in _careData.asilar) {
+            if (item.id == record.id) {
+              legacy = item;
+              break;
+            }
+          }
+          if (legacy != null) {
+            final updatedLegacy = AsiKaydi(
+              id: legacy.id,
+              asiAdi: record.vaccineName,
+              planlananTarih: event.date,
+              yapilanTarih: event.date,
+              not: record.notes,
+              reminderLeadDays: record.reminderLeadDays,
+            );
+            final updatedCare = _careData.copyWith(
+              asilar: [
+                for (final item in _careData.asilar)
+                  if (item.id == legacy.id) updatedLegacy else item,
+              ],
+            );
+            await PetCareStorage.saveForPet(widget.pet.id, updatedCare);
+            if (mounted) setState(() => _careData = updatedCare);
+          }
+          await ReminderNotificationService.instance.cancelHealthEvent(
+            healthEventReminderKey(widget.pet.id, 'vaccine', record.id),
+          );
+          break;
+        }
+      case 'appointment':
+        for (final record in _healthData.examinations) {
+          if (record.id != event.sourceId) continue;
+          await HealthStorageService.updateExamination(
+            widget.pet.id,
+            record.copyWith(
+              appointmentCompleted: true,
+              updatedAt: DateTime.now(),
+            ),
+          );
+          await ReminderNotificationService.instance.cancelHealthEvent(
+            healthEventReminderKey(widget.pet.id, 'appointment', record.id),
+          );
+          break;
+        }
+      case 'parasite_due':
+        for (final record in _healthData.parasites) {
+          if (record.id != event.sourceId) continue;
+          await HealthStorageService.updateParasite(
+            widget.pet.id,
+            record.copyWith(
+              nextDueCompleted: true,
+              updatedAt: DateTime.now(),
+            ),
+          );
+          await ReminderNotificationService.instance.cancelHealthEvent(
+            healthEventReminderKey(widget.pet.id, 'parasite', record.id),
+          );
+          break;
+        }
+      case 'control':
+        for (final control in _careData.kontroller) {
+          if (control.id != event.sourceId) continue;
+          final completedDates = control.repeatIntervalMonths == 0
+              ? control.completedOccurrenceDates
+              : {
+                  ...control.completedOccurrenceDates,
+                  _healthCalendarDateKey(event.date),
+                }.toList();
+          final updated = KontrolKaydi(
+            id: control.id,
+            baslik: control.baslik,
+            planlananTarih: control.planlananTarih,
+            tur: control.tur,
+            not: control.not,
+            reminderLeadDays: control.reminderLeadDays,
+            completed: control.repeatIntervalMonths == 0,
+            hasTime: control.hasTime,
+            repeatIntervalMonths: control.repeatIntervalMonths,
+            completedOccurrenceDates: completedDates,
+          );
+          await _saveCalendarControl(
+            updated,
+            _careData.kontroller
+                .map((item) => item.id == control.id ? updated : item)
+                .toList(),
+          );
+          break;
+        }
+    }
+    await _loadHealth();
+  }
+
+  Future<void> _confirmDeleteCalendarEntry(
+    HealthCalendarEntry event,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Etkinliği sil'),
+        content: Text('"${event.title}" kaydını silmek istiyor musun?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('İptal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Sil'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await _deleteCalendarEntry(event);
+  }
+
+  Future<void> _deleteCalendarEntry(HealthCalendarEntry event) async {
+    switch (event.sourceType) {
+      case 'vaccine_due':
+        for (final record in _healthData.vaccines) {
+          if (record.id != event.sourceId) continue;
+          if (record.nextDueDate != null) {
+            await HealthStorageService.updateVaccine(
+              widget.pet.id,
+              record.copyWith(
+                clearNextDueDate: true,
+                clearReminderLeadDays: true,
+                calendarEventCompleted: false,
+                updatedAt: DateTime.now(),
+              ),
+            );
+          } else {
+            await HealthStorageService.deleteVaccine(
+              widget.pet.id,
+              record.id,
+            );
+          }
+          await ReminderNotificationService.instance.cancelHealthEvent(
+            healthEventReminderKey(widget.pet.id, 'vaccine', record.id),
+          );
+          break;
+        }
+      case 'vaccine':
+        await HealthStorageService.deleteVaccine(
+          widget.pet.id,
+          event.sourceId,
+        );
+        await ReminderNotificationService.instance.cancelHealthEvent(
+          healthEventReminderKey(widget.pet.id, 'vaccine', event.sourceId),
+        );
+      case 'appointment':
+        for (final record in _healthData.examinations) {
+          if (record.id != event.sourceId) continue;
+          await HealthStorageService.updateExamination(
+            widget.pet.id,
+            record.copyWith(
+              clearNextAppointment: true,
+              clearReminderLeadDays: true,
+              appointmentCompleted: false,
+              updatedAt: DateTime.now(),
+            ),
+          );
+          await ReminderNotificationService.instance.cancelHealthEvent(
+            healthEventReminderKey(
+              widget.pet.id,
+              'appointment',
+              record.id,
+            ),
+          );
+          break;
+        }
+      case 'examination':
+        await HealthStorageService.deleteExamination(
+          widget.pet.id,
+          event.sourceId,
+        );
+      case 'parasite_due':
+        for (final record in _healthData.parasites) {
+          if (record.id != event.sourceId) continue;
+          if (record.nextDueDate != null) {
+            await HealthStorageService.updateParasite(
+              widget.pet.id,
+              record.copyWith(
+                clearNextDueDate: true,
+                clearReminderLeadDays: true,
+                nextDueCompleted: false,
+                updatedAt: DateTime.now(),
+              ),
+            );
+          }
+          await ReminderNotificationService.instance.cancelHealthEvent(
+            healthEventReminderKey(widget.pet.id, 'parasite', record.id),
+          );
+          break;
+        }
+      case 'parasite_applied':
+        await HealthStorageService.deleteParasite(
+          widget.pet.id,
+          event.sourceId,
+        );
+        await ReminderNotificationService.instance.cancelHealthEvent(
+          healthEventReminderKey(widget.pet.id, 'parasite', event.sourceId),
+        );
+      case 'medicine':
+      case 'medicine_dose':
+        await HealthStorageService.deleteMedicine(
+          widget.pet.id,
+          event.sourceId,
+        );
+      case 'weight':
+        await HealthStorageService.deleteMeasurement(
+          widget.pet.id,
+          event.sourceId,
+        );
+      case 'control':
+        final updatedCare = _careData.copyWith(
+          kontroller: _careData.kontroller
+              .where((item) => item.id != event.sourceId)
+              .toList(),
+        );
+        await PetCareStorage.saveForPet(widget.pet.id, updatedCare);
+        if (mounted) setState(() => _careData = updatedCare);
+        await ReminderNotificationService.instance.cancelHealthEvent(
+          healthEventReminderKey(widget.pet.id, 'control', event.sourceId),
+        );
+      case 'note':
+        await HealthStorageService.deleteSymptomLog(
+          widget.pet.id,
+          event.sourceId,
+        );
+      case 'disease':
+        await HealthStorageService.deleteDisease(
+          widget.pet.id,
+          event.sourceId,
+        );
+    }
+    await _loadHealth();
+  }
+
+  Future<void> _openModule(
+    HealthModule module, {
+    String? editRecordId,
+  }) async {
     if (module == HealthModule.documents) {
       await Navigator.of(context).push(
         MaterialPageRoute(
@@ -7550,15 +9133,108 @@ class _HealthScreenState extends State<HealthScreen> {
           pet: widget.pet,
           module: module,
           theme: widget.pet.colorTheme,
+          initialEditRecordId: editRecordId,
         ),
       ),
     );
     await _loadHealth();
   }
 
+  Future<void> _copyHealthSummary() async {
+    final lines = <String>[
+      'Veteriner Özeti',
+      'Hayvan: ${widget.pet.name} (${widget.pet.type})',
+      'Tarih: ${DateTime.now().day}.${DateTime.now().month}.${DateTime.now().year}',
+      'Son kilo: $_latestWeight',
+    ];
+    final veterinarian = _healthData.veterinarianCard;
+    if (veterinarian != null) {
+      final contact = [
+        veterinarian.veterinarianName,
+        veterinarian.clinicName,
+        veterinarian.phone,
+      ].where((value) => value.isNotEmpty).join(' · ');
+      if (contact.isNotEmpty) lines.add('Veteriner: $contact');
+    }
+    final vaccines = [
+      ..._healthData.vaccines,
+    ]..sort((first, second) => second.vaccineDate.compareTo(first.vaccineDate));
+    final vaccineLines = vaccines
+        .take(10)
+        .map(
+          (item) =>
+              '- ${item.vaccineName}: ${item.vaccineDate.day}.${item.vaccineDate.month}.${item.vaccineDate.year}',
+        )
+        .toList();
+    if (vaccineLines.isNotEmpty) lines.addAll(['Aşılar:', ...vaccineLines]);
+    final medicines = _healthData.medicines
+        .where((item) => item.status == MedicineStatus.active)
+        .map(
+          (item) =>
+              '- ${item.medicineName} (${item.dosage}, ${item.frequency})',
+        )
+        .toList();
+    if (medicines.isNotEmpty) lines.addAll(['Aktif ilaçlar:', ...medicines]);
+    final visits = [..._healthData.examinations]
+      ..sort(
+        (first, second) =>
+            second.examinationDate.compareTo(first.examinationDate),
+      );
+    final visitLines = visits
+        .take(10)
+        .map(
+          (item) =>
+              '- ${item.examinationDate.day}.${item.examinationDate.month}.${item.examinationDate.year}: ${item.examinationReason}',
+        )
+        .toList();
+    if (visitLines.isNotEmpty) lines.addAll(['Muayeneler:', ...visitLines]);
+    final parasites = [
+      ..._healthData.parasites,
+    ]..sort((first, second) => second.appliedDate.compareTo(first.appliedDate));
+    final parasiteLines = parasites
+        .take(10)
+        .map(
+          (item) =>
+              '- ${item.productName}: ${item.appliedDate.day}.${item.appliedDate.month}.${item.appliedDate.year}',
+        )
+        .toList();
+    if (parasiteLines.isNotEmpty) {
+      lines.addAll(['Parazit uygulamaları:', ...parasiteLines]);
+    }
+    final diseases = [..._healthData.diseases]
+      ..sort(
+        (first, second) => second.diagnosisDate.compareTo(first.diagnosisDate),
+      );
+    final diseaseLines = diseases
+        .take(10)
+        .map((item) => '- ${item.diseaseName}: ${item.treatment}')
+        .toList();
+    if (diseaseLines.isNotEmpty) {
+      lines.addAll(['Kaydedilmiş sağlık notları:', ...diseaseLines]);
+    }
+    final symptoms = [..._healthData.symptomLogs]
+      ..sort((first, second) => second.recordedAt.compareTo(first.recordedAt));
+    final symptomLines = symptoms
+        .take(10)
+        .map(
+          (item) =>
+              '- ${item.recordedAt.day}.${item.recordedAt.month}.${item.recordedAt.year}: ${item.symptom}${item.notes.isEmpty ? '' : ' (${item.notes})'}',
+        )
+        .toList();
+    if (symptomLines.isNotEmpty) {
+      lines.addAll(['Son gözlemler:', ...symptomLines]);
+    }
+    await Clipboard.setData(ClipboardData(text: lines.join('\n')));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Veteriner özeti panoya kopyalandı.')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = widget.pet.colorTheme;
+    final now = DateTime.now();
     return SafeArea(
       child: RefreshIndicator(
         onRefresh: _loadHealth,
@@ -7566,9 +9242,20 @@ class _HealthScreenState extends State<HealthScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 110),
           children: [
-            const Text(
-              'Sağlık',
-              style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Sağlık',
+                    style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Veteriner özetini kopyala',
+                  onPressed: _loading ? null : _copyHealthSummary,
+                  icon: const Icon(Icons.copy_outlined),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             Text(
@@ -7589,6 +9276,7 @@ class _HealthScreenState extends State<HealthScreen> {
                 ),
               ),
             ],
+            if (!_loading) _buildHealthCalendar(theme),
             const SizedBox(height: 18),
             if (_loading)
               Padding(
@@ -7696,6 +9384,46 @@ class _HealthScreenState extends State<HealthScreen> {
                   : 'Son kilo: $_latestWeight',
               color: theme.accentForSurface,
               onTap: () => _openModule(HealthModule.statistics),
+            ),
+            HealthCard(
+              icon: Icons.pest_control_outlined,
+              emoji: '🪱',
+              title: 'Parazit Takibi',
+              subtitle: _healthData.parasites.isEmpty
+                  ? 'Uygulama kaydı bulunmuyor'
+                  : '${_healthData.parasites.length} uygulama kaydı',
+              color: theme.accentForSurface,
+              onTap: () => _openModule(HealthModule.parasites),
+            ),
+            HealthCard(
+              icon: Icons.local_hospital_outlined,
+              emoji: '🏥',
+              title: 'Veteriner Kartı',
+              subtitle:
+                  _healthData.veterinarianCard?.clinicName.isNotEmpty == true
+                  ? _healthData.veterinarianCard!.clinicName
+                  : 'İletişim bilgilerini kaydet',
+              color: theme.accentForSurface,
+              onTap: () => _openModule(HealthModule.veterinarian),
+            ),
+            HealthCard(
+              icon: Icons.account_balance_wallet_outlined,
+              emoji: '💳',
+              title: 'Sağlık Harcamaları',
+              subtitle:
+                  'Bu ay ${monthlyHealthExpenseTotal(_healthData.expenses, now).toStringAsFixed(2)} ₺',
+              color: theme.accentForSurface,
+              onTap: () => _openModule(HealthModule.expenses),
+            ),
+            HealthCard(
+              icon: Icons.notes_outlined,
+              emoji: '📝',
+              title: 'Belirti ve Not Günlüğü',
+              subtitle: _healthData.symptomLogs.isEmpty
+                  ? 'Gözlem kaydı bulunmuyor'
+                  : '${_healthData.symptomLogs.length} gözlem kaydı',
+              color: theme.accentForSurface,
+              onTap: () => _openModule(HealthModule.symptoms),
             ),
           ],
         ),

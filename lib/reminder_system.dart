@@ -22,6 +22,36 @@ enum ReminderRepeat { once, daily, weekly, monthly, custom }
 
 enum ReminderStatus { active, completed, cancelled }
 
+String healthEventReminderKey(
+  String petId,
+  String eventType,
+  String recordId,
+) => 'health:$petId:$eventType:$recordId';
+
+class ReminderLeadDaysPicker extends StatelessWidget {
+  final int? value;
+  final ValueChanged<int?> onChanged;
+
+  const ReminderLeadDaysPicker({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) => DropdownButtonFormField<int>(
+    initialValue: value ?? -1,
+    decoration: const InputDecoration(labelText: 'Hatırlatma'),
+    items: const [
+      DropdownMenuItem(value: -1, child: Text('Hatırlatma yok')),
+      DropdownMenuItem(value: 0, child: Text('Aynı gün')),
+      DropdownMenuItem(value: 1, child: Text('1 gün önce')),
+    ],
+    onChanged: (selected) =>
+        onChanged(selected == null || selected < 0 ? null : selected),
+  );
+}
+
 extension ReminderCategoryUi on ReminderCategory {
   String get label {
     switch (this) {
@@ -212,6 +242,131 @@ class ReminderStorage {
   }
 }
 
+enum HealthEventReminderResult {
+  scheduled,
+  permissionDenied,
+  disabledBySettings,
+  pastDate,
+  removed,
+}
+
+class HealthEventReminder {
+  final String eventId;
+  final String petId;
+  final ReminderCategory category;
+  final String title;
+  final DateTime eventDate;
+  final int leadDays;
+  final bool permissionGranted;
+  final int? notificationId;
+  final bool hasTime;
+  final int repeatIntervalMonths;
+  final List<String> completedOccurrenceDates;
+
+  const HealthEventReminder({
+    required this.eventId,
+    required this.petId,
+    required this.category,
+    required this.title,
+    required this.eventDate,
+    required this.leadDays,
+    required this.permissionGranted,
+    this.notificationId,
+    this.hasTime = false,
+    this.repeatIntervalMonths = 0,
+    this.completedOccurrenceDates = const [],
+  });
+
+  HealthEventReminder copyWith({
+    bool? permissionGranted,
+    int? notificationId,
+    List<String>? completedOccurrenceDates,
+  }) => HealthEventReminder(
+    eventId: eventId,
+    petId: petId,
+    category: category,
+    title: title,
+    eventDate: eventDate,
+    leadDays: leadDays,
+    permissionGranted: permissionGranted ?? this.permissionGranted,
+    notificationId: notificationId ?? this.notificationId,
+    hasTime: hasTime,
+    repeatIntervalMonths: repeatIntervalMonths,
+    completedOccurrenceDates:
+        completedOccurrenceDates ?? this.completedOccurrenceDates,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'eventId': eventId,
+    'petId': petId,
+    'category': category.name,
+    'title': title,
+    'eventDate': eventDate.toIso8601String(),
+    'leadDays': leadDays,
+    'permissionGranted': permissionGranted,
+    'notificationId': notificationId,
+    'hasTime': hasTime,
+    'repeatIntervalMonths': repeatIntervalMonths,
+    'completedOccurrenceDates': completedOccurrenceDates,
+  };
+
+  factory HealthEventReminder.fromJson(Map<String, dynamic> json) {
+    final categoryName = json['category']?.toString();
+    final rawRepeatInterval = json['repeatIntervalMonths'];
+    final repeatInterval = rawRepeatInterval is num
+        ? rawRepeatInterval.toInt()
+        : 0;
+    return HealthEventReminder(
+      eventId: json['eventId'] as String,
+      petId: json['petId'] as String,
+      category: ReminderCategory.values.firstWhere(
+        (value) => value.name == categoryName,
+        orElse: () => ReminderCategory.custom,
+      ),
+      title: json['title'] as String,
+      eventDate: DateTime.parse(json['eventDate'] as String),
+      leadDays: (json['leadDays'] as num).toInt(),
+      permissionGranted: json['permissionGranted'] as bool? ?? false,
+      notificationId: (json['notificationId'] as num?)?.toInt(),
+      hasTime: json['hasTime'] as bool? ?? false,
+      repeatIntervalMonths: const [0, 1, 3, 12].contains(repeatInterval)
+          ? repeatInterval
+          : 0,
+      completedOccurrenceDates: json['completedOccurrenceDates'] is List
+          ? (json['completedOccurrenceDates'] as List)
+                .map((value) => value.toString())
+                .toList()
+          : const [],
+    );
+  }
+}
+
+class HealthEventReminderStorage {
+  static const _key = 'patili_health_event_reminders_v1';
+
+  static Future<List<HealthEventReminder>> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_key);
+    if (raw == null || raw.isEmpty) return [];
+    final decoded = jsonDecode(raw) as List<dynamic>;
+    return decoded
+        .map(
+          (item) => HealthEventReminder.fromJson(
+            Map<String, dynamic>.from(item as Map),
+          ),
+        )
+        .toList();
+  }
+
+  static Future<void> save(List<HealthEventReminder> reminders) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _key,
+      jsonEncode(reminders.map((item) => item.toJson()).toList()),
+    );
+  }
+}
+
 class ReminderNotificationService {
   ReminderNotificationService._();
 
@@ -220,6 +375,13 @@ class ReminderNotificationService {
   final FlutterLocalNotificationsPlugin _notifications =
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+  bool? _lastPermissionGranted;
+
+  static const int _generalIdRange = 1 << 30;
+  static const int _healthIdBase = 1 << 30;
+  static const int _healthIdRange = 1 << 30;
+  static const int _healthMaxOccurrences = 12;
+  static const String _healthPayloadPrefix = 'health_event:';
 
   static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
     'patili_dostlar_reminders',
@@ -267,7 +429,10 @@ class ReminderNotificationService {
   }
 
   Future<bool> requestPermission() async {
-    if (!_initialized) return false;
+    if (!_initialized) {
+      _lastPermissionGranted = false;
+      return false;
+    }
     final android = _notifications
         .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin
@@ -275,8 +440,13 @@ class ReminderNotificationService {
     if (android != null) {
       final notificationGranted = await android
           .requestNotificationsPermission();
-      await android.requestExactAlarmsPermission();
-      return notificationGranted ?? false;
+      if (notificationGranted != true) {
+        _lastPermissionGranted = false;
+        return false;
+      }
+      final exactAlarmsGranted = await android.requestExactAlarmsPermission();
+      _lastPermissionGranted = exactAlarmsGranted ?? true;
+      return _lastPermissionGranted!;
     }
     final ios = _notifications
         .resolvePlatformSpecificImplementation<
@@ -287,19 +457,295 @@ class ReminderNotificationService {
       badge: true,
       sound: true,
     );
-    return granted ?? false;
+    _lastPermissionGranted = granted ?? false;
+    return _lastPermissionGranted!;
   }
 
-  int _baseId(String reminderId) => reminderId.codeUnits.fold(
-    0,
-    (value, unit) => (value * 31 + unit) & 0x7fffffff,
-  );
+  int _hashId(String value, int range) =>
+      value.codeUnits.fold(0, (current, unit) => (current * 31 + unit) % range);
 
   Future<void> cancelReminder(Reminder reminder) async {
+    final pending = await _notifications.pendingNotificationRequests();
+    for (final request in pending) {
+      if (request.payload == reminder.id) {
+        await _notifications.cancel(id: request.id);
+      }
+    }
     final base = _baseId(reminder.id);
     for (var index = 0; index < 60; index++) {
       await _notifications.cancel(id: base + index);
     }
+  }
+
+  int _baseId(String reminderId) => _hashId(reminderId, _generalIdRange - 60);
+
+  Future<void> _cancelHealthEventNotification(String eventId) async {
+    if (!_initialized) return;
+    final payload = '$_healthPayloadPrefix$eventId';
+    final pending = await _notifications.pendingNotificationRequests();
+    for (final request in pending) {
+      if (request.payload == payload) {
+        await _notifications.cancel(id: request.id);
+      }
+    }
+  }
+
+  Future<void> cancelHealthEvent(String eventId) async {
+    await _cancelHealthEventNotification(eventId);
+    final reminders = await HealthEventReminderStorage.load();
+    await HealthEventReminderStorage.save(
+      reminders.where((item) => item.eventId != eventId).toList(),
+    );
+  }
+
+  Future<void> cancelHealthEventsForPet(String petId) async {
+    final reminders = await HealthEventReminderStorage.load();
+    final removed = reminders.where((item) => item.petId == petId);
+    for (final event in removed) {
+      await _cancelHealthEventNotification(event.eventId);
+    }
+    await HealthEventReminderStorage.save(
+      reminders.where((item) => item.petId != petId).toList(),
+    );
+  }
+
+  Future<HealthEventReminder?> healthEventForKey(String eventId) async {
+    for (final event in await HealthEventReminderStorage.load()) {
+      if (event.eventId == eventId) return event;
+    }
+    return null;
+  }
+
+  Future<HealthEventReminderResult> syncHealthEvent({
+    required String eventId,
+    required String petId,
+    required ReminderCategory category,
+    required String title,
+    required DateTime? eventDate,
+    required int? leadDays,
+    required bool completed,
+    bool hasTime = false,
+    int repeatIntervalMonths = 0,
+    List<String> completedOccurrenceDates = const [],
+  }) async {
+    final reminders = await HealthEventReminderStorage.load();
+    final previous = reminders.where((item) => item.eventId == eventId);
+    final prior = previous.isEmpty ? null : previous.first;
+    await _cancelHealthEventNotification(eventId);
+    final remaining = reminders
+        .where((item) => item.eventId != eventId)
+        .toList();
+
+    if (eventDate == null || leadDays == null || completed) {
+      await HealthEventReminderStorage.save(remaining);
+      return HealthEventReminderResult.removed;
+    }
+    if (leadDays != 0 && leadDays != 1) {
+      throw ArgumentError.value(leadDays, 'leadDays', 'Must be 0 or 1.');
+    }
+    if (![0, 1, 3, 12].contains(repeatIntervalMonths)) {
+      throw ArgumentError.value(
+        repeatIntervalMonths,
+        'repeatIntervalMonths',
+      );
+    }
+
+    final settings = await AppSettingsStorage.load();
+    final preferenceCategory = _preferenceCategory(category);
+    if (!settings.allowsReminder(preferenceCategory)) {
+      final event = HealthEventReminder(
+        eventId: eventId,
+        petId: petId,
+        category: category,
+        title: title,
+        eventDate: eventDate,
+        leadDays: leadDays,
+        permissionGranted: prior?.permissionGranted ?? false,
+        notificationId: prior?.notificationId,
+        hasTime: hasTime,
+        repeatIntervalMonths: repeatIntervalMonths,
+        completedOccurrenceDates: completedOccurrenceDates,
+      );
+      await HealthEventReminderStorage.save([...remaining, event]);
+      return HealthEventReminderResult.disabledBySettings;
+    }
+
+    final granted = await requestPermission();
+    final event = HealthEventReminder(
+      eventId: eventId,
+      petId: petId,
+      category: category,
+      title: title,
+      eventDate: eventDate,
+      leadDays: leadDays,
+      permissionGranted: granted,
+      notificationId: prior?.notificationId,
+      hasTime: hasTime,
+      repeatIntervalMonths: repeatIntervalMonths,
+      completedOccurrenceDates: completedOccurrenceDates,
+    );
+    await HealthEventReminderStorage.save([...remaining, event]);
+    if (!granted) return HealthEventReminderResult.permissionDenied;
+
+    return _scheduleHealthEvent(event);
+  }
+
+  ReminderPreferenceCategory _preferenceCategory(ReminderCategory category) =>
+      switch (category) {
+        ReminderCategory.vaccine => ReminderPreferenceCategory.vaccine,
+        ReminderCategory.vet => ReminderPreferenceCategory.veterinarian,
+        ReminderCategory.medicine => ReminderPreferenceCategory.medicine,
+        ReminderCategory.feeding ||
+        ReminderCategory.grooming ||
+        ReminderCategory.dental ||
+        ReminderCategory.custom => ReminderPreferenceCategory.other,
+      };
+
+  Future<int> _healthNotificationId(HealthEventReminder event) async {
+    final pending = await _notifications.pendingNotificationRequests();
+    final stored = await HealthEventReminderStorage.load();
+    final occupiedIds = <int>{
+      ...pending.map((request) => request.id),
+    };
+    for (final item in stored.where(
+      (item) => item.eventId != event.eventId && item.notificationId != null,
+    )) {
+      for (var index = 0; index < _healthMaxOccurrences; index++) {
+        occupiedIds.add(item.notificationId! + index);
+      }
+    }
+    final preferred = event.notificationId;
+    if (preferred != null &&
+        preferred >= _healthIdBase &&
+        preferred + _healthMaxOccurrences <=
+            _healthIdBase + _healthIdRange &&
+        List<int>.generate(
+          _healthMaxOccurrences,
+          (index) => preferred + index,
+        ).every((id) => !occupiedIds.contains(id))) {
+      return preferred;
+    }
+
+    final start = _hashId(
+      event.eventId,
+      _healthIdRange - _healthMaxOccurrences,
+    );
+    final availableStartRange = _healthIdRange - _healthMaxOccurrences + 1;
+    for (var offset = 0; offset < availableStartRange; offset++) {
+      final candidate =
+          _healthIdBase + ((start + offset) % availableStartRange);
+      final range = List<int>.generate(
+        _healthMaxOccurrences,
+        (index) => candidate + index,
+      );
+      if (range.every((id) => !occupiedIds.contains(id))) return candidate;
+    }
+    throw StateError('Sağlık bildirimi için kullanılabilir kimlik kalmadı.');
+  }
+
+  DateTime _addMonths(DateTime value, int monthOffset) {
+    final targetMonth = value.month - 1 + monthOffset;
+    final year = value.year + targetMonth ~/ 12;
+    final month = targetMonth % 12 + 1;
+    final lastDay = DateTime(year, month + 1, 0).day;
+    return DateTime(
+      year,
+      month,
+      value.day.clamp(1, lastDay),
+      value.hour,
+      value.minute,
+    );
+  }
+
+  String _calendarDateKey(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
+
+  Future<HealthEventReminderResult> _scheduleHealthEvent(
+    HealthEventReminder event,
+  ) async {
+    if (!_initialized || !event.permissionGranted) {
+      return HealthEventReminderResult.permissionDenied;
+    }
+    final settings = await AppSettingsStorage.load();
+    if (!settings.allowsReminder(_preferenceCategory(event.category))) {
+      return HealthEventReminderResult.disabledBySettings;
+    }
+    if (_lastPermissionGranted == false) {
+      return HealthEventReminderResult.permissionDenied;
+    }
+
+    final now = DateTime.now();
+    var firstOccurrence = 0;
+    if (event.repeatIntervalMonths > 0) {
+      while (firstOccurrence < 1200) {
+        final occurrence = _addMonths(
+          event.eventDate,
+          firstOccurrence * event.repeatIntervalMonths,
+        );
+        final scheduledAt = event.hasTime
+            ? occurrence
+            : DateTime(
+                occurrence.year,
+                occurrence.month,
+                occurrence.day,
+                9,
+              );
+        if (scheduledAt.subtract(Duration(days: event.leadDays)).isAfter(now)) {
+          break;
+        }
+        firstOccurrence++;
+      }
+    }
+
+    final id = await _healthNotificationId(event);
+    final petName = await _petName(event.petId);
+    var scheduledCount = 0;
+    final occurrenceCount = event.repeatIntervalMonths == 0
+        ? 1
+        : _healthMaxOccurrences;
+    for (var offset = 0; offset < occurrenceCount; offset++) {
+      final occurrenceIndex = firstOccurrence + offset;
+      final occurrence = _addMonths(
+        event.eventDate,
+        occurrenceIndex * event.repeatIntervalMonths,
+      );
+      if (event.completedOccurrenceDates.contains(_calendarDateKey(occurrence))) {
+        continue;
+      }
+      final scheduledAt = event.hasTime
+          ? occurrence
+          : DateTime(occurrence.year, occurrence.month, occurrence.day, 9);
+      final notificationAt = scheduledAt.subtract(
+        Duration(days: event.leadDays),
+      );
+      if (!notificationAt.isAfter(now)) continue;
+      await _notifications.zonedSchedule(
+        id: id + offset,
+        title: event.title,
+        body: '$petName için ${event.title.toLowerCase()} zamanı yaklaşıyor.',
+        scheduledDate: tz.TZDateTime.from(notificationAt, tz.local),
+        notificationDetails: _details,
+        payload: '$_healthPayloadPrefix${event.eventId}',
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      );
+      scheduledCount++;
+    }
+    if (scheduledCount == 0) return HealthEventReminderResult.pastDate;
+
+    final reminders = await HealthEventReminderStorage.load();
+    await HealthEventReminderStorage.save([
+      for (final item in reminders)
+        if (item.eventId == event.eventId)
+          item.copyWith(
+            notificationId: id,
+            permissionGranted: event.permissionGranted,
+          )
+        else
+          item,
+    ]);
+    return HealthEventReminderResult.scheduled;
   }
 
   NotificationDetails get _details => NotificationDetails(
@@ -344,15 +790,7 @@ class ReminderNotificationService {
       return;
     }
     final settings = await AppSettingsStorage.load();
-    final preferenceCategory = switch (reminder.category) {
-      ReminderCategory.vaccine => ReminderPreferenceCategory.vaccine,
-      ReminderCategory.medicine => ReminderPreferenceCategory.medicine,
-      ReminderCategory.vet => ReminderPreferenceCategory.veterinarian,
-      ReminderCategory.feeding ||
-      ReminderCategory.grooming ||
-      ReminderCategory.dental ||
-      ReminderCategory.custom => ReminderPreferenceCategory.other,
-    };
+    final preferenceCategory = _preferenceCategory(reminder.category);
     if (!settings.allowsReminder(preferenceCategory)) return;
 
     final base = _baseId(reminder.id);
@@ -431,12 +869,21 @@ class ReminderNotificationService {
     for (final reminder in reminders) {
       if (reminder.status == ReminderStatus.active &&
           reminder.notificationsEnabled) {
-        await _notifications.cancel(id: _baseId(reminder.id));
         final petName = await _petName(reminder.petId);
         await schedule(reminder, petName);
       } else {
         await cancelReminder(reminder);
       }
+    }
+
+    for (var event in await HealthEventReminderStorage.load()) {
+      await _cancelHealthEventNotification(event.eventId);
+      if (_lastPermissionGranted == false) continue;
+      if (_lastPermissionGranted == true && !event.permissionGranted) {
+        event = event.copyWith(permissionGranted: true);
+      }
+      if (!event.permissionGranted) continue;
+      await _scheduleHealthEvent(event);
     }
   }
 
@@ -466,6 +913,12 @@ class ReminderNotificationService {
       if (reminder.id == payload) return reminder;
     }
     return null;
+  }
+
+  Future<String?> launchedNotificationPayload() async {
+    final details = await _notifications.getNotificationAppLaunchDetails();
+    if (details == null || !details.didNotificationLaunchApp) return null;
+    return details.notificationResponse?.payload;
   }
 }
 

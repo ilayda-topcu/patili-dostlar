@@ -8,6 +8,8 @@ class ExaminationRecord {
   final String diagnosis;
   final String treatment;
   final DateTime? nextAppointment;
+  final int? reminderLeadDays;
+  final bool appointmentCompleted;
   final String notes;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -22,6 +24,8 @@ class ExaminationRecord {
     this.diagnosis = '',
     this.treatment = '',
     this.nextAppointment,
+    this.reminderLeadDays,
+    this.appointmentCompleted = false,
     this.notes = '',
     required this.createdAt,
     required this.updatedAt,
@@ -44,6 +48,12 @@ class ExaminationRecord {
       nextAppointment: DateTime.tryParse(
         (json['nextAppointment'] ?? '').toString(),
       ),
+      reminderLeadDays: json['reminderLeadDays'] is int &&
+              (json['reminderLeadDays'] as int) >= 0 &&
+              (json['reminderLeadDays'] as int) <= 1
+          ? json['reminderLeadDays'] as int
+          : null,
+      appointmentCompleted: json['appointmentCompleted'] == true,
       notes: (json['notes'] ?? json['not'] ?? '').toString(),
       createdAt: DateTime.tryParse((json['createdAt'] ?? '').toString()) ?? now,
       updatedAt: DateTime.tryParse((json['updatedAt'] ?? '').toString()) ?? now,
@@ -61,6 +71,8 @@ class ExaminationRecord {
     'treatment': treatment,
     'notes': notes,
     'nextAppointment': nextAppointment?.toIso8601String(),
+    'reminderLeadDays': reminderLeadDays,
+    'appointmentCompleted': appointmentCompleted,
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
   };
@@ -76,6 +88,9 @@ class ExaminationRecord {
     String? treatment,
     DateTime? nextAppointment,
     bool clearNextAppointment = false,
+    int? reminderLeadDays,
+    bool clearReminderLeadDays = false,
+    bool? appointmentCompleted,
     String? notes,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -92,6 +107,11 @@ class ExaminationRecord {
       nextAppointment: clearNextAppointment
           ? null
           : (nextAppointment ?? this.nextAppointment),
+      reminderLeadDays: clearReminderLeadDays
+          ? null
+          : reminderLeadDays ?? this.reminderLeadDays,
+      appointmentCompleted:
+          appointmentCompleted ?? this.appointmentCompleted,
       notes: notes ?? this.notes,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,

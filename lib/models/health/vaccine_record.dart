@@ -18,6 +18,8 @@ class VaccineRecord {
   final String clinicName;
   final String notes;
   final VaccineStatus status;
+  final int? reminderLeadDays;
+  final bool calendarEventCompleted;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -31,6 +33,8 @@ class VaccineRecord {
     this.clinicName = '',
     this.notes = '',
     this.status = VaccineStatus.scheduled,
+    this.reminderLeadDays,
+    this.calendarEventCompleted = false,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -51,6 +55,12 @@ class VaccineRecord {
       clinicName: (json['clinicName'] ?? json['klinik'] ?? '').toString(),
       notes: (json['notes'] ?? json['not'] ?? '').toString(),
       status: _parseVaccineStatus(json['status']),
+      reminderLeadDays: json['reminderLeadDays'] is int &&
+              (json['reminderLeadDays'] as int) >= 0 &&
+              (json['reminderLeadDays'] as int) <= 1
+          ? json['reminderLeadDays'] as int
+          : null,
+      calendarEventCompleted: json['calendarEventCompleted'] == true,
       createdAt: DateTime.tryParse((json['createdAt'] ?? '').toString()) ?? now,
       updatedAt: DateTime.tryParse((json['updatedAt'] ?? '').toString()) ?? now,
     );
@@ -66,6 +76,8 @@ class VaccineRecord {
     'clinicName': clinicName,
     'notes': notes,
     'status': status.name,
+    'reminderLeadDays': reminderLeadDays,
+    'calendarEventCompleted': calendarEventCompleted,
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
   };
@@ -81,6 +93,9 @@ class VaccineRecord {
     String? clinicName,
     String? notes,
     VaccineStatus? status,
+    int? reminderLeadDays,
+    bool clearReminderLeadDays = false,
+    bool? calendarEventCompleted,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -94,6 +109,11 @@ class VaccineRecord {
       clinicName: clinicName ?? this.clinicName,
       notes: notes ?? this.notes,
       status: status ?? this.status,
+      reminderLeadDays: clearReminderLeadDays
+          ? null
+          : reminderLeadDays ?? this.reminderLeadDays,
+      calendarEventCompleted:
+          calendarEventCompleted ?? this.calendarEventCompleted,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );

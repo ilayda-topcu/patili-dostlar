@@ -3,8 +3,12 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:patili_dostlar/models/health/disease_record.dart';
 import 'package:patili_dostlar/models/health/examination_record.dart';
+import 'package:patili_dostlar/models/health/health_expense_record.dart';
 import 'package:patili_dostlar/models/health/health_measurement.dart';
 import 'package:patili_dostlar/models/health/medicine_record.dart';
+import 'package:patili_dostlar/models/health/parasite_record.dart';
+import 'package:patili_dostlar/models/health/symptom_log_record.dart';
+import 'package:patili_dostlar/models/health/veterinarian_card.dart';
 import 'package:patili_dostlar/models/health/vaccine_record.dart';
 import 'package:patili_dostlar/services/health_storage_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -45,9 +49,74 @@ void main() {
     expect(medicine.startDate, isA<DateTime>());
     expect(disease.diseaseName, isEmpty);
     expect(examination.examinationDate, isA<DateTime>());
+    expect(examination.reminderLeadDays, isNull);
+    expect(examination.appointmentCompleted, isFalse);
     expect(measurement.weight, 4.25);
     expect(measurement.measurementDate, isA<DateTime>());
     expect(measurement.createdAt, isA<DateTime>());
+    final oldData = HealthData.fromJson({
+      'version': 1,
+      'vaccines': [],
+      'medicines': [],
+      'diseases': [],
+      'examinations': [],
+      'measurements': [],
+    });
+
+    expect(oldData.parasites, isEmpty);
+    expect(oldData.expenses, isEmpty);
+    expect(oldData.symptomLogs, isEmpty);
+    expect(oldData.veterinarianCard, isNull);
+  });
+
+  test('calendar reminder choices survive health record JSON round-trip', () {
+    final date = DateTime(2027, 5, 10);
+    final vaccine = VaccineRecord(
+      id: 'vaccine-1',
+      petId: 'pet-a',
+      vaccineName: 'Karma',
+      vaccineDate: date,
+      nextDueDate: date,
+      reminderLeadDays: 1,
+      calendarEventCompleted: true,
+      createdAt: date,
+      updatedAt: date,
+    );
+    final examination = ExaminationRecord(
+      id: 'exam-1',
+      petId: 'pet-a',
+      examinationDate: date,
+      nextAppointment: date,
+      reminderLeadDays: 0,
+      appointmentCompleted: true,
+      createdAt: date,
+      updatedAt: date,
+    );
+    final parasite = ParasiteRecord(
+      id: 'parasite-1',
+      petId: 'pet-a',
+      type: ParasiteType.external,
+      productName: 'Uygulama',
+      appliedDate: date,
+      nextDueDate: date,
+      reminderLeadDays: 1,
+      nextDueCompleted: true,
+      createdAt: date,
+      updatedAt: date,
+    );
+
+    final restoredVaccine = VaccineRecord.fromJson(vaccine.toJson());
+    final restoredExamination = ExaminationRecord.fromJson(
+      examination.toJson(),
+    );
+    final restoredParasite = ParasiteRecord.fromJson(parasite.toJson());
+
+    expect(restoredVaccine.reminderLeadDays, 1);
+    expect(restoredVaccine.calendarEventCompleted, isTrue);
+    expect(restoredExamination.reminderLeadDays, 0);
+    expect(restoredExamination.appointmentCompleted, isTrue);
+    expect(restoredParasite.reminderLeadDays, 1);
+    expect(restoredParasite.nextDueCompleted, isTrue);
   });
 
   test('new health records persist, update and delete', () async {
@@ -225,5 +294,95 @@ void main() {
     expect(restored.diseases.single.diseaseName, 'Hastalık');
     expect(restored.examinations.single.id, 'exam-1');
     expect(restored.measurements.single.weight, 5);
+  });
+
+  test(
+    'new health records persist per pet and monthly total uses the date',
+    () async {
+      final now = DateTime(2026, 12, 7);
+      await HealthStorageService.addParasite(
+        'pet-a',
+        ParasiteRecord(
+          id: '',
+          petId: 'other-pet',
+          type: ParasiteType.external,
+          productName: 'Uygulama',
+          appliedDate: now,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await HealthStorageService.addExpense(
+        'pet-a',
+        HealthExpenseRecord(
+          id: '',
+          petId: 'other-pet',
+          amount: 125.5,
+          date: now,
+          category: 'Muayene',
+        ),
+      );
+      await HealthStorageService.addSymptomLog(
+        'pet-a',
+        SymptomLogRecord(
+          id: '',
+          petId: 'other-pet',
+          recordedAt: now,
+          symptom: 'İştah gözlemi',
+          severity: 2,
+        ),
+      );
+      await HealthStorageService.saveVeterinarianCard(
+        'pet-a',
+        const VeterinarianCard(veterinarianName: 'Hekim'),
+      );
+
+      final saved = await HealthStorageService.loadForPet('pet-a');
+      final otherPet = await HealthStorageService.loadForPet('pet-b');
+      expect(saved.parasites.single.petId, 'pet-a');
+      expect(saved.expenses.single.petId, 'pet-a');
+      expect(saved.symptomLogs.single.petId, 'pet-a');
+      expect(saved.veterinarianCard?.veterinarianName, 'Hekim');
+      expect(otherPet.parasites, isEmpty);
+      expect(otherPet.expenses, isEmpty);
+      expect(otherPet.symptomLogs, isEmpty);
+      expect(
+        monthlyHealthExpenseTotal([
+          ...saved.expenses,
+          HealthExpenseRecord(
+            id: 'old',
+            petId: 'pet-a',
+            amount: 50,
+            date: DateTime(2026, 11, 30),
+            category: 'Muayene',
+          ),
+        ], now),
+        125.5,
+      );
+    },
+  );
+
+  test('medicine dose history survives JSON serialization', () {
+    final recordedAt = DateTime(2026, 12, 7, 9);
+    final medicine = MedicineRecord(
+      id: 'med',
+      petId: 'pet-a',
+      medicineName: 'İlaç',
+      startDate: recordedAt,
+      doseLogs: [
+        MedicineDoseLog(
+          id: 'dose-1',
+          recordedAt: recordedAt,
+          status: MedicineDoseStatus.skipped,
+          notes: 'Unutuldu',
+        ),
+      ],
+      createdAt: recordedAt,
+      updatedAt: recordedAt,
+    );
+
+    final restored = MedicineRecord.fromJson(medicine.toJson());
+    expect(restored.doseLogs.single.status, MedicineDoseStatus.skipped);
+    expect(restored.doseLogs.single.notes, 'Unutuldu');
   });
 }
