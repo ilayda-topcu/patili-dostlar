@@ -179,7 +179,7 @@ assets/                        # Simge ve görseller
 ## Geliştirici
 
 **İlayda TOPÇU**
-<!-- Üniversite/bölüm ve iletişim istersen ekle. Kişisel bilgileri (telefon, kimlik vb.) ekleme. -->
+Eskişehir Teknik Üniversitesi — İstatistik | [LinkedIn]([https://www.linkedin.com/in/kullanici-adin](https://www.linkedin.com/in/ilayda-t-320a4321b/))
 
 ---
 
