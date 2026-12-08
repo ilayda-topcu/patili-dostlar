@@ -177,10 +177,9 @@ assets/                        # Simge ve görseller
 - [ ] Mağaza, topluluk ve veteriner iletişimi (iş planındaki gelecek aşamalar)
 
 ## Geliştirici
-
 **İlayda TOPÇU**
 Eskişehir Teknik Üniversitesi · İstatistik Bölümü
-LinkedIn: https://www.linkedin.com/in/ilayda-t-320a4321b/
+LinkedIn: https://www.linkedin.com/in/ilayda-t-320a4321b/ | GitHub: https://github.com/ilayda-topcu
 ---
 
 *Patİzi, bu proje tıbbi tavsiye vermez.*
