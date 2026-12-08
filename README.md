@@ -59,7 +59,7 @@ Mevcut evcil hayvan uygulamalarının çoğu yalnızca **sahipli** hayvanlara od
       <img src="https://github.com/user-attachments/assets/1e90512b-665e-4115-974f-178fc2e44284" width="220" alt="Ana Sayfa" />
     </td>
     <td align="center"><b>Sağlık</b><br><br>
-      <img src="https://github.com/user-attachments/assets/94b93467-7597-4977-a638-d7ac36e8c297" width="220" alt="Sağlık" />
+      <img src="https://github.com/user-attachments/assets/b76adede-7e87-42fb-86ed-682eb66b1c33" width="220" alt="Sağlık" />
     </td>
     <td align="center"><b>İstatistik</b><br><br>
       <img src="https://github.com/user-attachments/assets/00a8073f-11da-44d1-b407-929720365fa3" width="220" alt="İstatistik" />
@@ -70,7 +70,7 @@ Mevcut evcil hayvan uygulamalarının çoğu yalnızca **sahipli** hayvanlara od
       <img src="https://github.com/user-attachments/assets/7d119f45-e205-4e74-9832-d2b51689eebc" width="220" alt="Sokak Dostları" />
     </td>
     <td align="center"><b>Profil</b><br><br>
-      <img src="https://github.com/user-attachments/assets/16c5d938-85cc-4989-acc1-c7ded1f54823" width="220" alt="Profil" />
+      <img src="https://github.com/user-attachments/assets/be2c53ed-3b44-4a35-a2e3-feb3d12c28b2" width="220" alt="Profil" />
     </td>
     <td></td>
   </tr>
