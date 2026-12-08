@@ -2,7 +2,7 @@
 
 **Evcil ve sokak hayvanları için bakım, sağlık ve beslenme takip uygulaması.**
 
-Patİzi (eski adıyla *Patili Dostlar*), hayvan sahiplerinin ve sokak hayvanlarına bakım verenlerin; aşı, mama, kilo ve veteriner kayıtlarını tek yerden tutmasını, bunlardan **gerçek verilerle hesaplanan istatistikler** görmesini ve izin verirse mama/su hatırlatmaları almasını sağlayan bir Flutter mobil uygulamasıdır.
+Patİzi, hayvan sahiplerinin ve sokak hayvanlarına bakım verenlerin; aşı, mama, kilo ve veteriner kayıtlarını tek yerden tutmasını, bunlardan **gerçek verilerle hesaplanan istatistikler** görmesini ve izin verirse mama/su hatırlatmaları almasını sağlayan bir Flutter mobil uygulamasıdır.
 
 > Bu uygulama tıbbi tavsiye vermez; endişe duyduğunuz durumlarda veterinerinize danışın.
 
