@@ -179,7 +179,7 @@ assets/                        # Simge ve görseller
 ## Geliştirici
 **İlayda TOPÇU**
 Eskişehir Teknik Üniversitesi · İstatistik Bölümü
-LinkedIn: https://www.linkedin.com/in/ilayda-t-320a4321b/ | GitHub: https://github.com/ilayda-topcu
+LinkedIn: https://www.linkedin.com/in/ilayda-t-320a4321b/
 ---
 
 *Patİzi, bu proje tıbbi tavsiye vermez.*
